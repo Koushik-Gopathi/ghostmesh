@@ -1,0 +1,22 @@
+# Tells Render how to build and run the GhostMesh server.
+# In Render: New > Blueprint > pick this repository. Nothing else to fill in.
+services:
+  - type: web
+    name: ghostmesh-server
+    runtime: go
+    plan: free
+    rootDir: server
+    buildCommand: go build -o ghostmesh-server .
+    startCommand: ./ghostmesh-server
+    healthCheckPath: /healthz
+    envVars:
+      # Render sits in front of the server, so every visitor would look like
+      # the same address. This reads the real one, so the rate limits work.
+      - key: TRUST_PROXY
+        value: "true"
+      # dev = today's app can join with the placeholder proof. Not secure.
+      # Change to "enforce" once phones can make real proofs.
+      - key: ZK_MODE
+        value: dev
+      # No DOMAIN and no TLS settings: Render provides https:// and wss:// itself.
+      # No TURN settings: Render does not allow the UDP ports a relay needs.

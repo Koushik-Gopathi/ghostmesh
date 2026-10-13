@@ -1,0 +1,192 @@
+import { useSyncExternalStore } from "react";
+
+import { SIGNALING_URL } from "./config";
+import type { ErrorCode } from "./errors";
+import { devLocationProof, mapServerError, type Envelope, type ServerErrorPayload } from "./protocol";
+
+// The one WebSocket to the Go server. It lives here, outside any screen,
+// because screens come and go while the connection must stay open.
+
+export type SignalingStatus = "idle" | "connecting" | "joining" | "joined" | "failed";
+
+type State = {
+  status: SignalingStatus;
+  error: ErrorCode | null;
+};
+
+type SignalHandler = (message: Envelope) => void;
+
+/** One STUN or TURN server, in the shape WebRTC expects. */
+export type IceServer = { urls: string[] | string; username?: string; credential?: string };
+
+// The server replies `room_joined` when it lets us in. Older copies of the
+// server stay silent on success and only answer when something is wrong, so
+// keep this fallback: no error after this long also counts as joined.
+const JOIN_GRACE_MS = 1500;
+const CONNECT_TIMEOUT_MS = 8000;
+
+const myId = `mobile_${Math.random().toString(36).slice(2, 10)}`;
+
+let state: State = { status: "idle", error: null };
+let socket: WebSocket | null = null;
+let roomId: string | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+// STUN/TURN servers the Go server handed us, with a temporary relay password.
+let iceServers: IceServer[] | null = null;
+
+const listeners = new Set<() => void>();
+const signalHandlers = new Set<SignalHandler>();
+
+function setState(next: State) {
+  state = next;
+  for (const listener of listeners) listener();
+}
+
+function clearTimer() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+}
+
+function fail(error: ErrorCode) {
+  clearTimer();
+  socket?.close();
+  socket = null;
+  setState({ status: "failed", error });
+}
+
+function send(envelope: Envelope) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(envelope));
+  return true;
+}
+
+function handleMessage(raw: string) {
+  let message: Envelope;
+  try {
+    message = JSON.parse(raw) as Envelope;
+  } catch {
+    return; // not JSON: ignore
+  }
+
+  if (message.type === "error") {
+    const payload = message.payload as ServerErrorPayload | undefined;
+    fail(mapServerError(payload?.message));
+    return;
+  }
+
+  // The server wants a real zero-knowledge location proof. The phone cannot
+  // make one yet (that needs a native prover), so say so plainly.
+  // TODO(level 3): read GPS, make the proof, reply with a "proof" message.
+  if (message.type === "challenge") {
+    fail("proof_required");
+    return;
+  }
+
+  // The server confirms we are in the room. No need to wait for the timer.
+  if (message.type === "room_joined") {
+    const payload = message.payload as { iceServers?: IceServer[] } | undefined;
+    if (Array.isArray(payload?.iceServers) && payload.iceServers.length > 0) iceServers = payload.iceServers;
+    clearTimer();
+    if (state.status === "joining") setState({ status: "joined", error: null });
+    return;
+  }
+
+  // The laptop closed its tab or lost its connection.
+  if (message.type === "peer_left" || message.type === "room_expired") {
+    fail("no_connection");
+    return;
+  }
+
+  if (message.type === "offer" || message.type === "answer" || message.type === "ice_candidate") {
+    for (const handler of signalHandlers) handler(message);
+  }
+}
+
+/** Open the socket and ask to enter a room. Watch the result with useSignaling(). */
+export function joinRoom(room: string) {
+  disconnect();
+  roomId = room;
+  iceServers = null;
+  setState({ status: "connecting", error: null });
+
+  const ws = new WebSocket(SIGNALING_URL);
+  socket = ws;
+
+  timer = setTimeout(() => {
+    if (state.status === "connecting") fail("no_connection");
+  }, CONNECT_TIMEOUT_MS);
+
+  ws.onopen = () => {
+    if (socket !== ws) return;
+    clearTimer();
+    setState({ status: "joining", error: null });
+    send({ type: "join_room", roomId: room, senderId: myId, payload: devLocationProof() });
+
+    timer = setTimeout(() => {
+      if (socket === ws && state.status === "joining") setState({ status: "joined", error: null });
+    }, JOIN_GRACE_MS);
+  };
+
+  ws.onmessage = (event) => {
+    if (socket !== ws) return;
+    if (typeof event.data === "string") handleMessage(event.data);
+  };
+
+  ws.onerror = () => {
+    if (socket !== ws) return;
+    if (state.status === "connecting" || state.status === "joining") fail("no_connection");
+  };
+
+  ws.onclose = () => {
+    if (socket !== ws) return;
+    socket = null;
+    clearTimer();
+    // Closing after we were in the room means the server or network went away.
+    if (state.status !== "failed") setState({ status: "failed", error: "no_connection" });
+  };
+}
+
+/** Send an offer, answer or ICE candidate to the other device through the server. */
+export function sendSignal(type: "offer" | "answer" | "ice_candidate", payload: unknown) {
+  if (!roomId) return false;
+  return send({ type, roomId, senderId: myId, payload });
+}
+
+/** Listen for the other device's offer, answer and ICE candidates. Returns an unsubscribe function. */
+export function onSignal(handler: SignalHandler) {
+  signalHandlers.add(handler);
+  return () => {
+    signalHandlers.delete(handler);
+  };
+}
+
+/** The relay servers for this room, or null to use the app's default STUN server. */
+export function getIceServers(): IceServer[] | null {
+  return iceServers;
+}
+
+/** Leave the room and close the socket. Safe to call any time. */
+export function disconnect() {
+  clearTimer();
+  const ws = socket;
+  socket = null;
+  roomId = null;
+  ws?.close();
+  if (state.status !== "idle") setState({ status: "idle", error: null });
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getState() {
+  return state;
+}
+
+/** React hook: re-renders the screen whenever the connection status changes. */
+export function useSignaling(): State {
+  return useSyncExternalStore(subscribe, getState, getState);
+}

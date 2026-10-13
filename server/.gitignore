@@ -1,0 +1,10 @@
+# Real settings (may hold a TURN secret)
+.env
+
+# TLS certificates and their private keys
+certs/
+
+# Built programs
+server
+server.exe
+*.exe
