@@ -34,6 +34,10 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 // STUN/TURN servers the Go server handed us, with a temporary relay password.
 let iceServers: IceServer[] | null = null;
 
+/** The facts behind the last failure, shown on the error screen to help find the cause. */
+export type FailureDetail = { room: string | null; server: string; reason: string };
+let lastFailure: FailureDetail | null = null;
+
 const listeners = new Set<() => void>();
 const signalHandlers = new Set<SignalHandler>();
 
@@ -47,7 +51,8 @@ function clearTimer() {
   timer = null;
 }
 
-function fail(error: ErrorCode) {
+function fail(error: ErrorCode, reason: string) {
+  lastFailure = { room: roomId, server: SIGNALING_URL, reason };
   clearTimer();
   socket?.close();
   socket = null;
@@ -70,7 +75,7 @@ function handleMessage(raw: string) {
 
   if (message.type === "error") {
     const payload = message.payload as ServerErrorPayload | undefined;
-    fail(mapServerError(payload?.message));
+    fail(mapServerError(payload?.message), payload?.message ?? "The server refused, without a reason");
     return;
   }
 
@@ -78,7 +83,7 @@ function handleMessage(raw: string) {
   // make one yet (that needs a native prover), so say so plainly.
   // TODO(level 3): read GPS, make the proof, reply with a "proof" message.
   if (message.type === "challenge") {
-    fail("proof_required");
+    fail("proof_required", "The server asked for a real location proof");
     return;
   }
 
@@ -93,7 +98,7 @@ function handleMessage(raw: string) {
 
   // The laptop closed its tab or lost its connection.
   if (message.type === "peer_left" || message.type === "room_expired") {
-    fail("no_connection");
+    fail("no_connection", message.type === "peer_left" ? "The laptop disconnected" : "The room expired");
     return;
   }
 
@@ -107,13 +112,14 @@ export function joinRoom(room: string) {
   disconnect();
   roomId = room;
   iceServers = null;
+  lastFailure = null;
   setState({ status: "connecting", error: null });
 
   const ws = new WebSocket(SIGNALING_URL);
   socket = ws;
 
   timer = setTimeout(() => {
-    if (state.status === "connecting") fail("no_connection");
+    if (state.status === "connecting") fail("no_connection", "The server did not answer in time");
   }, CONNECT_TIMEOUT_MS);
 
   ws.onopen = () => {
@@ -134,7 +140,7 @@ export function joinRoom(room: string) {
 
   ws.onerror = () => {
     if (socket !== ws) return;
-    if (state.status === "connecting" || state.status === "joining") fail("no_connection");
+    if (state.status === "connecting" || state.status === "joining") fail("no_connection", "Could not reach the server");
   };
 
   ws.onclose = () => {
@@ -142,7 +148,10 @@ export function joinRoom(room: string) {
     socket = null;
     clearTimer();
     // Closing after we were in the room means the server or network went away.
-    if (state.status !== "failed") setState({ status: "failed", error: "no_connection" });
+    if (state.status !== "failed") {
+      lastFailure = { room: roomId, server: SIGNALING_URL, reason: "The connection to the server closed" };
+      setState({ status: "failed", error: "no_connection" });
+    }
   };
 }
 
@@ -158,6 +167,11 @@ export function onSignal(handler: SignalHandler) {
   return () => {
     signalHandlers.delete(handler);
   };
+}
+
+/** What went wrong last time, or null. Kept until the next join attempt. */
+export function getLastFailure(): FailureDetail | null {
+  return lastFailure;
 }
 
 /** The relay servers for this room, or null to use the app's default STUN server. */

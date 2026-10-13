@@ -37,9 +37,9 @@ export const errorInfo: Record<ErrorCode, ErrorInfo> = {
     message: "This room already has two devices. Ask the laptop to create a new room.",
   },
   qr_expired: {
-    icon: "⏳",
-    title: "QR code expired",
-    message: "Codes expire after a short time so old screenshots stop working. Scan the fresh code.",
+    icon: "🔍",
+    title: "Room not found",
+    message: "The server has no room with this ID. The laptop may have closed it, or made it on a different server.",
     retryLabel: "Scan again",
   },
   camera_blocked: {
