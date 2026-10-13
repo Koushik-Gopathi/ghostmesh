@@ -1,34 +1,25 @@
 package main
 
 import (
-	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
+	"math"
 	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/consensys/gnark/backend/groth16"
 	"github.com/consensys/gnark/constraint"
+	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/logger"
 	"github.com/gorilla/websocket"
-	"github.com/pion/logging"
-	"github.com/pion/turn/v4"
 )
 
 // ---- shared test setup ----------------------------------------------------
@@ -255,6 +246,44 @@ func readChallenge(t *testing.T, p *peer) challengePayload {
 		t.Fatalf("challenge payload: %v", err)
 	}
 	return c
+}
+
+// ---- the prover ----------------------------------------------------------------
+//
+// The server only ever CHECKS proofs. Making one is the phone's job, so the
+// prover lives here with the tests. It is the reference for what the phone's
+// prover must do.
+
+// Microdegrees converts degrees to signed microdegrees.
+func Microdegrees(degrees float64) int64 {
+	return int64(math.Round(degrees * 1_000_000))
+}
+
+// ProveLocation makes a proof that the point (in degrees) is inside the area,
+// bound to the nonce. It fails if the point is outside: no valid proof exists.
+func ProveLocation(ccs constraint.ConstraintSystem, pk groth16.ProvingKey, latDegrees, lonDegrees float64, area Area, nonce *big.Int) ([]byte, error) {
+	assignment := publicInputs(area, nonce)
+	assignment.Lat = Microdegrees(latDegrees) + latShift
+	assignment.Lon = Microdegrees(lonDegrees) + lonShift
+
+	witness, err := frontend.NewWitness(&assignment, proofCurve.ScalarField())
+	if err != nil {
+		return nil, err
+	}
+	proof, err := groth16.Prove(ccs, pk, witness)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if _, err := proof.WriteTo(&out); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// VerifyLocation checks raw proof bytes the way the server does.
+func VerifyLocation(vk groth16.VerifyingKey, proof []byte, area Area, nonce *big.Int) error {
+	return (&Verifier{vk: vk}).Verify(base64.StdEncoding.EncodeToString(proof), area, nonce)
 }
 
 // ---- signaling ------------------------------------------------------------
@@ -695,419 +724,32 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
-// ---- TLS ------------------------------------------------------------------
-
-// writeTestCertificate makes a self-signed certificate for 127.0.0.1.
-func writeTestCertificate(t *testing.T) (certPath, keyPath string, pool *x509.CertPool) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "ghostmesh-test"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	certPath, keyPath = filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pool = x509.NewCertPool()
-	pool.AppendCertsFromPEM(certPEM)
-	return certPath, keyPath, pool
-}
-
-func freePort(t *testing.T, network string) int {
-	t.Helper()
-	if network == "udp" {
-		conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		return conn.LocalAddr().(*net.UDPAddr).Port
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
-}
-
-// pipeListener hands the server one end of an in-memory connection for each
-// dial. The TLS tests use it instead of a real network port because antivirus
-// software that inspects HTTPS (Avast does this on the development laptop)
-// replaces the certificate on real connections, even ones to 127.0.0.1.
-type pipeListener struct {
-	conns  chan net.Conn
-	closed chan struct{}
-}
-
-func newPipeListener() *pipeListener {
-	return &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-}
-
-func (l *pipeListener) Accept() (net.Conn, error) {
-	select {
-	case conn := <-l.conns:
-		return conn, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func (l *pipeListener) Close() error {
-	select {
-	case <-l.closed:
-	default:
-		close(l.closed)
-	}
-	return nil
-}
-
-func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443} }
-
-// dial returns the client end of a new connection to the server.
-func (l *pipeListener) dial() (net.Conn, error) {
-	client, server := net.Pipe()
-	select {
-	case l.conns <- server:
-		return client, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
-	}
-}
-
-func TestServesSecureWebSocketWithOwnCertificate(t *testing.T) {
-	certPath, keyPath, pool := writeTestCertificate(t)
-	app, err := NewApp(testConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// The exact server main() builds for TLS_CERT_FILE / TLS_KEY_FILE.
-	listener := newPipeListener()
-	server := newTLSServer("", app.Handler())
-	go server.ServeTLS(listener, certPath, keyPath)
-	t.Cleanup(func() {
-		app.Close()
-		server.Close()
-		listener.Close()
-	})
-
-	// tlsDial performs a real TLS handshake and checks the certificate.
-	tlsDial := func(clientConfig *tls.Config) (net.Conn, error) {
-		raw, err := listener.dial()
-		if err != nil {
-			return nil, err
-		}
-		clientConfig.ServerName = "127.0.0.1"
-		conn := tls.Client(raw, clientConfig)
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if err := conn.Handshake(); err != nil {
-			raw.Close()
-			return nil, err
-		}
-		conn.SetDeadline(time.Time{})
-		return conn, nil
-	}
-
-	// 1. A client that trusts our certificate gets an encrypted WebSocket.
-	var negotiated uint16
-	dialer := websocket.Dialer{
-		HandshakeTimeout: 5 * time.Second,
-		NetDialTLSContext: func(_ context.Context, _, _ string) (net.Conn, error) {
-			conn, err := tlsDial(&tls.Config{RootCAs: pool})
-			if err == nil {
-				negotiated = conn.(*tls.Conn).ConnectionState().Version
-			}
-			return conn, err
-		},
-	}
-	conn, _, err := dialer.Dial("wss://127.0.0.1/ws", nil)
-	if err != nil {
-		t.Fatalf("wss:// connection failed: %v", err)
-	}
-	if negotiated < tls.VersionTLS12 {
-		t.Fatalf("negotiated an old TLS version: %x", negotiated)
-	}
-	p := newPeer(t, conn)
-	p.send("create_room", "room1", nil)
-	p.expect("room_created")
-
-	// 2. A client that does NOT trust the certificate refuses to connect.
-	if c, err := tlsDial(&tls.Config{RootCAs: x509.NewCertPool()}); err == nil {
-		c.Close()
-		t.Fatal("handshake succeeded without trusting the certificate")
-	}
-
-	// 3. Old TLS versions are refused by the server.
-	if c, err := tlsDial(&tls.Config{RootCAs: pool, MaxVersion: tls.VersionTLS11}); err == nil {
-		c.Close()
-		t.Fatal("TLS 1.1 was accepted")
-	}
-
-	// 4. Speaking plain HTTP to the TLS server gets no WebSocket.
-	raw, err := listener.dial()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	raw.SetDeadline(time.Now().Add(3 * time.Second))
-	const crlf = string(rune(13)) + string(rune(10))
-	fmt.Fprint(raw, "GET /ws HTTP/1.1"+crlf+"Host: 127.0.0.1"+crlf+"Upgrade: websocket"+crlf+"Connection: Upgrade"+crlf+crlf)
-	reply := make([]byte, 64)
-	n, _ := raw.Read(reply)
-	if strings.Contains(string(reply[:n]), "101") {
-		t.Fatal("plain ws:// was upgraded on the TLS server")
-	}
-}
-
-// ---- TURN relay -----------------------------------------------------------
-
-func relayConfig(t *testing.T) Config {
-	cfg := testConfig()
-	cfg.TurnPublicIP = "127.0.0.1"
-	cfg.TurnHost = "127.0.0.1"
-	cfg.TurnPort = freePort(t, "udp")
-	cfg.TurnRealm = "ghostmesh"
-	cfg.TurnSecret = "test-secret"
-	cfg.TurnMinPort, cfg.TurnMaxPort = 50100, 50160
-	cfg.TurnCredentialTTL = time.Hour
-	cfg.TurnAllowPrivatePeers = true // the test runs entirely on 127.0.0.1
-	return cfg
-}
-
-func turnClient(t *testing.T, cfg Config, username, password string) (*turn.Client, net.PacketConn) {
-	t.Helper()
-	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.TurnPort))
-	client, err := turn.NewClient(&turn.ClientConfig{
-		STUNServerAddr: address,
-		TURNServerAddr: address,
-		Conn:           conn,
-		Username:       username,
-		Password:       password,
-		Realm:          cfg.TurnRealm,
-		LoggerFactory:  logging.NewDefaultLoggerFactory(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := client.Listen(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		client.Close()
-		conn.Close()
-	})
-	return client, conn
-}
-
-func TestRoomMessagesCarryRelayCredentials(t *testing.T) {
-	cfg := relayConfig(t)
-	_, url := startApp(t, cfg)
-
-	host := dial(t, url)
-	host.send("create_room", "room1", nil)
-	var ready struct {
-		ICEServers []ICEServer `json:"iceServers"`
-	}
-	if err := json.Unmarshal(host.expect("room_created").Payload, &ready); err != nil {
-		t.Fatal(err)
-	}
-	if len(ready.ICEServers) != 2 {
-		t.Fatalf("expected a STUN and a TURN entry, got %+v", ready.ICEServers)
-	}
-	turnEntry := ready.ICEServers[1]
-	if !strings.HasPrefix(turnEntry.URLs[0], "turn:127.0.0.1:") || turnEntry.Username == "" || turnEntry.Credential == "" {
-		t.Fatalf("TURN entry incomplete: %+v", turnEntry)
-	}
-
-	phone := dial(t, url)
-	phone.send("join_room", "room1", legacyInside)
-	if !strings.Contains(string(phone.expect("room_joined").Payload), "iceServers") {
-		t.Fatal("the phone was not given relay credentials")
-	}
-}
-
-func TestRelayCarriesDataBetweenTwoDevices(t *testing.T) {
-	cfg := relayConfig(t)
-	app, _ := startApp(t, cfg)
-
-	servers := app.iceServers("peer_test")
-	client, _ := turnClient(t, cfg, servers[1].Username, servers[1].Credential)
-
-	// STUN: "what is my public address?"
-	if _, err := client.SendBindingRequest(); err != nil {
-		t.Fatalf("STUN request failed: %v", err)
-	}
-
-	// TURN: ask the relay for an address.
-	relayed, err := client.Allocate()
-	if err != nil {
-		t.Fatalf("allocation with valid credentials failed: %v", err)
-	}
-	defer relayed.Close()
-	relayAddr := relayed.LocalAddr().(*net.UDPAddr)
-	if relayAddr.Port < cfg.TurnMinPort || relayAddr.Port > cfg.TurnMaxPort {
-		t.Fatalf("relay port %d is outside %d-%d", relayAddr.Port, cfg.TurnMinPort, cfg.TurnMaxPort)
-	}
-
-	// The "other device": a plain UDP socket.
-	other, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
-
-	// Device A -> relay -> other device.
-	if _, err := relayed.WriteTo([]byte("hello from A"), other.LocalAddr()); err != nil {
-		t.Fatal(err)
-	}
-	buf := make([]byte, 1500)
-	other.SetReadDeadline(time.Now().Add(3 * time.Second))
-	n, from, err := other.ReadFrom(buf)
-	if err != nil {
-		t.Fatalf("nothing came through the relay: %v", err)
-	}
-	if string(buf[:n]) != "hello from A" {
-		t.Fatalf("relay changed the data: %q", buf[:n])
-	}
-	if from.(*net.UDPAddr).Port != relayAddr.Port {
-		t.Fatalf("data did not come from the relay address: %v", from)
-	}
-
-	// Other device -> relay -> device A.
-	if _, err := other.WriteTo([]byte("hello from B"), relayAddr); err != nil {
-		t.Fatal(err)
-	}
-	relayed.SetReadDeadline(time.Now().Add(3 * time.Second))
-	n, _, err = relayed.ReadFrom(buf)
-	if err != nil {
-		t.Fatalf("reply did not come back through the relay: %v", err)
-	}
-	if string(buf[:n]) != "hello from B" {
-		t.Fatalf("relay changed the reply: %q", buf[:n])
-	}
-}
-
-func TestRelayRefusesWrongPassword(t *testing.T) {
-	cfg := relayConfig(t)
-	app, _ := startApp(t, cfg)
-	servers := app.iceServers("peer_test")
-
-	client, _ := turnClient(t, cfg, servers[1].Username, "wrong-password")
-	if conn, err := client.Allocate(); err == nil {
-		conn.Close()
-		t.Fatal("relay accepted a wrong password")
-	}
-
-	// A password signed with a different secret (someone inventing their own).
-	username, password, _ := turn.GenerateLongTermTURNRESTCredentials("not-the-secret", "peer_x", time.Hour)
-	client, _ = turnClient(t, cfg, username, password)
-	if conn, err := client.Allocate(); err == nil {
-		conn.Close()
-		t.Fatal("relay accepted a forged credential")
-	}
-}
-
-func TestRelayRefusesExpiredPassword(t *testing.T) {
-	cfg := relayConfig(t)
-	startApp(t, cfg)
-
-	// Signed with the right secret, but its time ran out a minute ago.
-	username, password, err := turn.GenerateLongTermTURNRESTCredentials(cfg.TurnSecret, "peer_x", -time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client, _ := turnClient(t, cfg, username, password)
-	if conn, err := client.Allocate(); err == nil {
-		conn.Close()
-		t.Fatal("relay accepted an expired password")
-	}
-}
-
-func TestRelayWillNotReachPrivateAddresses(t *testing.T) {
-	blocked := peerFilter(false)
-	for _, ip := range []string{"127.0.0.1", "10.0.0.5", "192.168.1.10", "172.16.4.4", "169.254.1.1", "0.0.0.0"} {
-		if blocked(nil, net.ParseIP(ip)) {
-			t.Fatalf("relay would forward to private address %s", ip)
-		}
-	}
-	for _, ip := range []string{"8.8.8.8", "203.0.113.9"} {
-		if !blocked(nil, net.ParseIP(ip)) {
-			t.Fatalf("relay refused public address %s", ip)
-		}
-	}
-	if !peerFilter(true)(nil, net.ParseIP("127.0.0.1")) {
-		t.Fatal("TURN_ALLOW_PRIVATE_PEERS did not allow a private address")
-	}
-}
-
 // ---- configuration --------------------------------------------------------
 
-func TestConfigRejectsBadSettings(t *testing.T) {
-	cases := map[string]map[string]string{
-		"unknown zk mode":   {"ZK_MODE": "maybe"},
-		"cert without key":  {"TLS_CERT_FILE": "cert.pem"},
-		"turn ip not an ip": {"TURN_PUBLIC_IP": "my-server"},
-		"turn range upside": {"TURN_PUBLIC_IP": "203.0.113.9", "TURN_MIN_PORT": "50000", "TURN_MAX_PORT": "49000"},
-		"not a number":      {"MAX_ROOMS": "lots"},
-	}
-	for name, env := range cases {
-		t.Run(name, func(t *testing.T) {
-			for key, value := range env {
-				t.Setenv(key, value)
-			}
-			if _, err := LoadConfig(); err == nil {
-				t.Fatalf("bad setting accepted: %v", env)
-			}
-		})
-	}
-}
-
-func TestConfigDefaults(t *testing.T) {
+func TestConfig(t *testing.T) {
 	cfg, err := LoadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Port != "8080" || cfg.ZKMode != zkModeDev || cfg.TLSEnabled() || cfg.TurnPublicIP != "" {
+	if cfg.Port != "8080" || cfg.ZKMode != zkModeDev || cfg.TrustProxy || len(cfg.AllowedOrigins) != 0 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 
-	t.Setenv("TURN_PUBLIC_IP", "203.0.113.9")
-	t.Setenv("DOMAIN", "signal.example.com")
+	t.Setenv("PORT", "10000")
+	t.Setenv("TRUST_PROXY", "true")
+	t.Setenv("ZK_MODE", "ENFORCE")
+	t.Setenv("ALLOWED_ORIGINS", "https://a.example, https://b.example")
 	cfg, err = LoadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.TurnHost != "signal.example.com" || len(cfg.TurnSecret) < 32 || !cfg.TLSEnabled() {
-		t.Fatalf("relay defaults wrong: host=%q secretLen=%d", cfg.TurnHost, len(cfg.TurnSecret))
+	if cfg.Port != "10000" || !cfg.TrustProxy || cfg.ZKMode != zkModeEnforce || len(cfg.AllowedOrigins) != 2 {
+		t.Fatalf("settings not read: %+v", cfg)
+	}
+
+	t.Setenv("ZK_MODE", "maybe")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("unknown ZK_MODE accepted")
 	}
 }
 
@@ -1146,7 +788,7 @@ func circuitSetup(t *testing.T) (groth16.ProvingKey, groth16.VerifyingKey, func(
 
 func TestProofInsideAreaVerifies(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 
 	proof, err := prove(insideLat, insideLon, campus, nonce)
 	if err != nil {
@@ -1159,7 +801,7 @@ func TestProofInsideAreaVerifies(t *testing.T) {
 
 func TestPointOutsideAreaCannotBeProven(t *testing.T) {
 	_, _, prove := circuitSetup(t)
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 
 	if _, err := prove(outsideLat, outsideLon, campus, nonce); err == nil {
 		t.Fatal("a point outside the area produced a proof")
@@ -1168,8 +810,8 @@ func TestPointOutsideAreaCannotBeProven(t *testing.T) {
 
 func TestProofIsBoundToItsNonce(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce, _ := NewNonce()
-	otherNonce, _ := NewNonce()
+	nonce := NewNonce()
+	otherNonce := NewNonce()
 
 	proof, err := prove(insideLat, insideLon, campus, nonce)
 	if err != nil {
@@ -1182,7 +824,7 @@ func TestProofIsBoundToItsNonce(t *testing.T) {
 
 func TestProofIsBoundToItsArea(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 
 	// The cheat: draw a box around where you really are, prove that,
 	// then present the proof for the campus.
@@ -1198,7 +840,7 @@ func TestProofIsBoundToItsArea(t *testing.T) {
 
 func TestGarbageProofIsRejected(t *testing.T) {
 	_, vk, _ := circuitSetup(t)
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 
 	for name, proof := range map[string][]byte{
 		"empty":     {},
@@ -1213,7 +855,7 @@ func TestGarbageProofIsRejected(t *testing.T) {
 
 func TestTamperedProofIsRejected(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 
 	proof, err := prove(insideLat, insideLon, campus, nonce)
 	if err != nil {
@@ -1227,7 +869,7 @@ func TestTamperedProofIsRejected(t *testing.T) {
 
 func TestEdgesOfTheAreaCount(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 
 	// Exactly on the corner is still inside.
 	proof, err := prove(17.384300, 78.485200, campus, nonce)
@@ -1245,7 +887,7 @@ func TestEdgesOfTheAreaCount(t *testing.T) {
 
 func TestNegativeCoordinatesWork(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 
 	// Southern and western hemispheres have negative degrees.
 	rio := Area{MinLat: -22_920_000, MaxLat: -22_900_000, MinLon: -43_190_000, MaxLon: -43_170_000}
@@ -1301,7 +943,7 @@ func TestShippedKeysWorkWithDefaultSettings(t *testing.T) {
 		t.Fatalf("zk/geofence.pk is not a valid proving key: %v", err)
 	}
 
-	nonce, _ := NewNonce()
+	nonce := NewNonce()
 	proof, err := ProveLocation(testCCS, pk, insideLat, insideLon, campus, nonce)
 	if err != nil {
 		t.Fatal(err)

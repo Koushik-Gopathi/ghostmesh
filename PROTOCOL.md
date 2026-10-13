@@ -14,19 +14,17 @@ Every message is one JSON object:
 | Step | Who sends | `type` | `payload` |
 |---|---|---|---|
 | Create the room | Website | `create_room` | `{ "area": { ... } }`, or none for a room with no location gate |
-| Server confirms | Server | `room_created` | `{ "status": "ready", "iceServers": [ ... ] }` |
+| Server confirms | Server | `room_created` | `{ "status": "ready" }` |
 | Join the room | App | `join_room` | see section 4 |
-| Server lets the app in | Server | `room_joined` | `{ "status": "ready", "iceServers": [ ... ] }` |
+| Server lets the app in | Server | `room_joined` | `{ "status": "ready" }` |
 | Server tells the website | Server | `peer_joined` | none |
 | WebRTC offer | Website | `offer` | `{ "type": "offer", "sdp": "..." }` |
 | WebRTC answer | App | `answer` | `{ "type": "answer", "sdp": "..." }` |
 | ICE candidates | Both | `ice_candidate` | `{ "candidate": "...", "sdpMid": "0", "sdpMLineIndex": 0 }` |
 
-**Use the `iceServers` you are given.** Pass the list straight into
-`new RTCPeerConnection({ iceServers })`. It holds the server's STUN address and
-its TURN relay with a temporary password. Without it, strict networks (college
-WiFi, many mobile carriers) cannot connect. If the list is missing, the relay
-is switched off on that server, so fall back to a public STUN server.
+**STUN server.** The server runs no relay, so both sides use a public STUN
+server: `new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] })`.
+Devices on the same WiFi or hotspot connect. Strict, separate networks may not.
 
 Notes:
 
@@ -111,8 +109,8 @@ A challenge works once and expires after 60 seconds. A wrong answer uses it up:
 send `join_room` again for a new one. The proof is bound to the nonce and the
 area, so an old proof, or a proof for a different area, is rejected.
 
-The circuit, the keys (`server/zk/`) and a command-line prover live in the
-server: `go run . zkprove ...` makes a proof the same way a phone must.
+The circuit and the keys (`server/zk/`) live in the server. `ProveLocation` in
+`server/main_test.go` shows exactly how a proof must be made.
 
 ### `dev`: for development only
 
