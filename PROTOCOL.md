@@ -109,8 +109,8 @@ A challenge works once and expires after 60 seconds. A wrong answer uses it up:
 send `join_room` again for a new one. The proof is bound to the nonce and the
 area, so an old proof, or a proof for a different area, is rejected.
 
-The circuit and the keys (`server/zk/`) live in the server. `ProveLocation` in
-`server/main_test.go` shows exactly how a proof must be made.
+The circuit (`GeofenceCircuit` in `server/main.go`) and the keys (`server/zk/`)
+live in the server.
 
 ### `dev`: for development only
 

@@ -18,14 +18,6 @@ go run .
 
 It listens on `ws://localhost:8080/ws`. Check it with `http://localhost:8080/healthz`.
 
-## Test it
-
-```bash
-go test ./...
-```
-
-33 tests cover signaling, the proof circuit and the rate limits.
-
 ## Deploy on Render (free, no domain needed)
 
 Render gives the server a free `https://<name>.onrender.com` address with TLS
@@ -53,8 +45,8 @@ this exact challenge"*, without revealing the location.
 | `zk/geofence.vk` | The server, to check proofs | No |
 | `zk/geofence.pk` | Phones, to make proofs | No |
 
-The server only **checks** proofs. The code that **makes** one is in
-`main_test.go` (`ProveLocation`), and is the reference for the phone's prover.
+The server only **checks** proofs. Making one is the phone's job, and that
+part is not built yet.
 
 Two modes, set with `ZK_MODE`:
 
