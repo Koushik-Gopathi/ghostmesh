@@ -40,8 +40,8 @@ export default function VerificationScreen() {
     <Screen>
       <Brand />
       <ActivityIndicator size="large" color={colors.brand} />
-      <Text style={styles.title}>Verifying access privately</Text>
-      <Text style={styles.description}>Your location is proved without sending it to the server.</Text>
+      <Text style={styles.title}>Joining the room…</Text>
+      <Text style={styles.description}>Connecting you to the room from the QR code. This version doesn't prove your location yet.</Text>
       <Text style={styles.detail}>{STATUS_TEXT[status]}…</Text>
     </Screen>
   );

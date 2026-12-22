@@ -9,7 +9,7 @@ import { Screen } from "@/components/screen";
 import { leaveRoom } from "@/lib/room";
 import { colors, space, text } from "@/theme";
 
-const STEPS = ["1. Scan the QR code", "2. Verify access privately", "3. Send files directly"];
+const STEPS = ["1. Scan the QR code", "2. Join the room", "3. Send files directly"];
 
 export default function HomeScreen() {
   // Back on the home screen means no room is active, so close the socket and forget any old secret
