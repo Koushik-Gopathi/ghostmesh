@@ -9,6 +9,7 @@ import { Screen } from "@/components/screen";
 import { leaveRoom } from "@/lib/room";
 import { colors, space, text } from "@/theme";
 
+// Temporary until spec 6 (location proof on the phone) lands; see docs/SPECS.md.
 const STEPS = ["1. Scan the QR code", "2. Join the room", "3. Send files directly"];
 
 export default function HomeScreen() {
