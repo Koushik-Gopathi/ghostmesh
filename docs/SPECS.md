@@ -1,33 +1,40 @@
 # GhostMesh: specs for unfinished work
 
-Status as of commit `020f40f`. Working today: scan QR, join room, direct
+Status as of commit `1f321bb`. Working today: scan QR, join room, direct
 WebRTC link, send small files phone → laptop.
+
+Done so far: spec 4 (`df254bc`), spec 11 (`f310e5e`), and part of spec 1 (`1f321bb`).
+None of these are installed on the phone yet: that needs a rebuild.
 
 Time estimates assume an experienced developer working with the existing code
 and the laptop setup already working. For someone learning the tools, expect
 2–4× longer. Each native change needs an app rebuild (1–25 min on this laptop).
 
-| # | Spec | Priority | Estimate | Needs the website too? |
-|---|---|---|---|---|
-| 1 | [Video and large files](#1-video-and-large-files) | High | 3–4 h | Yes (receiving side) |
-| 2 | [Stay connected in the background](#2-stay-connected-in-the-background) | High | 3–5 h | No |
-| 3 | [Use the Render server everywhere](#3-use-the-render-server-everywhere) | High | 15 min | Yes (one line) |
-| 4 | [Honest "Verifying" screen](#4-honest-verifying-screen) | High | 15 min | No |
-| 5 | [Laptop → phone transfer](#5-laptop--phone-transfer) | High | 30 min – 2 h | Yes |
-| 6 | [Location proof on the phone](#6-location-proof-on-the-phone) | Medium | 5–7 h | No |
-| 7 | [Seal setup messages with the QR secret](#7-seal-setup-messages-with-the-qr-secret) | Medium | 4–6 h | Yes |
-| 8 | [Relay for strict networks](#8-relay-for-strict-networks) | Medium | 1–3 h | No |
-| 9 | [Resume interrupted transfers](#9-resume-interrupted-transfers) | Low | 4–6 h | Yes |
-| 10 | [Error codes instead of English text](#10-error-codes-instead-of-english-text) | Low | 1 h | Yes |
-| 11 | [App icon and splash](#11-app-icon-and-splash) | Low | 30 min | No |
-| 12 | [Tests](#12-tests) | Low | 4 h | No |
-| 13 | [iPhone app](#13-iphone-app) | Later | 1–2 days | No |
+| # | Spec | Priority | Estimate | Needs the website too? | Status |
+|---|---|---|---|---|---|
+| 1 | [Video and large files](#1-video-and-large-files) | High | 3–4 h | Yes (receiving side) | Partly done: real file size fixed |
+| 2 | [Stay connected in the background](#2-stay-connected-in-the-background) | High | 3–5 h | No | Not started |
+| 3 | [Use the Render server everywhere](#3-use-the-render-server-everywhere) | High | 15 min | Yes (one line) | Waiting on the website |
+| 4 | [Honest "Verifying" screen](#4-honest-verifying-screen) | High | 15 min | No | **Done** |
+| 5 | [Laptop → phone transfer](#5-laptop--phone-transfer) | High | 30 min – 2 h | Yes | Not started |
+| 6 | [Location proof on the phone](#6-location-proof-on-the-phone) | Medium | 5–7 h | No | Not started |
+| 7 | [Seal setup messages with the QR secret](#7-seal-setup-messages-with-the-qr-secret) | Medium | 4–6 h | Yes | Not started |
+| 8 | [Relay for strict networks](#8-relay-for-strict-networks) | Medium | 1–3 h | No | Not started |
+| 9 | [Resume interrupted transfers](#9-resume-interrupted-transfers) | Low | 4–6 h | Yes | Not started |
+| 10 | [Error codes instead of English text](#10-error-codes-instead-of-english-text) | Low | 1 h | Yes | Not started |
+| 11 | [App icon and splash](#11-app-icon-and-splash) | Low | 30 min | No | **Done** |
+| 12 | [Tests](#12-tests) | Low | 4 h | No | Not started |
+| 13 | [iPhone app](#13-iphone-app) | Later | 1–2 days | No | Not started |
 
-**Total for 1–5 (a solid demo): about 1 day. Everything except iPhone: about 4–5 days.**
+**Remaining for 1–5 (a solid demo): about 1 day. Everything left except iPhone: about 4 days.**
 
 ---
 
 ## 1. Video and large files
+
+**Status: partly done.** Cause 2 (size 0) is fixed in `1f321bb`: the app reads
+the size from disk when the picker gives none, and announces the on-disk size.
+Causes 1 and 3 remain.
 
 **Problem.** Small files send, videos fail. Not yet confirmed with a phone log,
 but the code shows three likely causes:
@@ -108,6 +115,9 @@ needs a rebuild and the app only works on that one network.
 ---
 
 ## 4. Honest "Verifying" screen
+
+**Status: done** in `df254bc`. The screen says "Joining the room" and states that
+location isn't proved yet. The text is marked temporary until spec 6.
 
 **Problem.** The screen says *"Your location is proved without sending it to
 the server."* No location is read or proved yet (spec 6).
@@ -209,6 +219,8 @@ English message. Changing the wording breaks it.
 ---
 
 ## 11. App icon and splash
+
+**Status: done** in `f310e5e`. A white ghost with two linked eyes on `#2563eb`.
 
 Replace the Expo default images in `assets/images/`. 30 min.
 
