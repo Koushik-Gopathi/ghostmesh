@@ -71,14 +71,14 @@ export async function sendFiles(files: OutgoingFile[]) {
     for (const [index, file] of files.entries()) {
       const id = `${Date.now()}-${index}`;
       setSendState({ status: "sending", currentName: file.name, sentBytes, totalBytes });
-      channel.send(
-        JSON.stringify({ type: "file-meta", id, name: file.name, size: file.bytes, mimeType: file.mimeType }),
-      );
 
       const handle = new File(file.uri).open(FileMode.ReadOnly);
       try {
-        // Trust the real size on disk over what the picker reported.
+        // Announce the real size on disk, not what the picker reported: some
+        // sources report 0, and a receiver told "0 bytes" would treat the file
+        // as finished before any data arrives.
         const size = handle.size ?? file.bytes;
+        channel.send(JSON.stringify({ type: "file-meta", id, name: file.name, size, mimeType: file.mimeType }));
         let offset = 0;
         let sinceUpdate = 0;
         while (offset < size) {

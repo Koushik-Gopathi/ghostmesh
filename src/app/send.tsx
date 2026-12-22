@@ -1,4 +1,5 @@
 import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
 import { Redirect, router } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -42,7 +43,9 @@ export default function SendScreen() {
         result.assets.map((asset) => ({
           uri: asset.uri,
           name: asset.name,
-          bytes: asset.size ?? 0,
+          // Some sources (Google Photos, cloud files) report no size. The file has
+          // been copied to the cache by now, so read its real size from disk.
+          bytes: asset.size || new File(asset.uri).size,
           mimeType: asset.mimeType ?? null,
         })),
       );
