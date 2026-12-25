@@ -75,7 +75,7 @@ function handleMessage(raw: string) {
 
   if (message.type === "error") {
     const payload = message.payload as ServerErrorPayload | undefined;
-    fail(mapServerError(payload?.message), payload?.message ?? "The server refused, without a reason");
+    fail(mapServerError(payload), payload?.message ?? "The server refused, without a reason");
     return;
   }
 

@@ -311,14 +311,41 @@ const (
 // The mobile app's QR scanner uses the same rule.
 var roomIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{4,64}$`)
 
+// Error codes sent in every "error" message, next to the human message.
+// Clients decide what to show from the code, so rewording a message never
+// breaks them. Keep this list in sync with PROTOCOL.md.
+const (
+	codeRoomNotFound     = "room_not_found"
+	codeRoomFull         = "room_full"
+	codeRoomExists       = "room_exists"
+	codeAlreadyInRoom    = "already_in_room"
+	codeInvalidRoomID    = "invalid_room_id"
+	codeServerFull       = "server_full"
+	codeRateLimited      = "rate_limited"
+	codeInvalidArea      = "invalid_area"
+	codeAreaRequired     = "area_required"
+	codeProofRequired    = "proof_required"
+	codeProofInvalid     = "proof_invalid"
+	codeOutsideArea      = "outside_area"
+	codeProofUnavailable = "proof_unavailable"
+	codeNoChallenge      = "no_challenge"
+	codeChallengeExpired = "challenge_expired"
+)
+
+// clientError is an error a client can cause: a code for programs and a plain
+// message for people.
+type clientError struct{ code, message string }
+
+func (e clientError) Error() string { return e.message }
+
 // Errors a client can cause. The text is shown to the user, so keep it plain.
 var (
-	errRoomNotFound = errors.New("room does not exist or expired")
-	errRoomFull     = errors.New("room is full (max 2 peers)")
-	errRoomExists   = errors.New("room already exists")
-	errAlreadyIn    = errors.New("this connection is already in a room")
-	errBadRoomID    = errors.New("invalid room id: use 4 to 64 letters, digits, '-' or '_'")
-	errServerFull   = errors.New("the server is at capacity, try again shortly")
+	errRoomNotFound = clientError{codeRoomNotFound, "room does not exist or expired"}
+	errRoomFull     = clientError{codeRoomFull, "room is full (max 2 peers)"}
+	errRoomExists   = clientError{codeRoomExists, "room already exists"}
+	errAlreadyIn    = clientError{codeAlreadyInRoom, "this connection is already in a room"}
+	errBadRoomID    = clientError{codeInvalidRoomID, "invalid room id: use 4 to 64 letters, digits, '-' or '_'"}
+	errServerFull   = clientError{codeServerFull, "the server is at capacity, try again shortly"}
 )
 
 // Envelope is the one JSON shape every message uses, in both directions.
@@ -566,8 +593,18 @@ func (c *Client) Send(message []byte) {
 	}
 }
 
-func (c *Client) sendError(roomID, msg string) {
-	c.Send(envelope("error", roomID, map[string]string{"message": msg}))
+func (c *Client) sendError(roomID, code, msg string) {
+	c.Send(envelope("error", roomID, map[string]string{"code": code, "message": msg}))
+}
+
+// sendClientError sends an error returned by the room hub, keeping its code.
+func (c *Client) sendClientError(roomID string, err error) {
+	var ce clientError
+	if errors.As(err, &ce) {
+		c.sendError(roomID, ce.code, ce.message)
+		return
+	}
+	c.sendError(roomID, codeServerFull, err.Error())
 }
 
 func (c *Client) readPump() {
@@ -594,7 +631,7 @@ func (c *Client) readPump() {
 		if !c.limiter.Allow() {
 			c.violations++
 			if c.violations == 1 || c.violations%50 == 0 {
-				c.sendError("", "too many messages, slow down")
+				c.sendError("", codeRateLimited, "too many messages, slow down")
 			}
 			if c.violations > maxRateViolations {
 				log.Printf("[LIMIT] Closing %s (%s): message flood", c.ID, c.IP)
@@ -622,7 +659,7 @@ func (c *Client) readPump() {
 
 func (c *Client) handleCreate(env Envelope) {
 	if !c.app.createRate.Allow(c.IP) {
-		c.sendError(env.RoomID, "too many rooms created, wait a minute")
+		c.sendError(env.RoomID, codeRateLimited, "too many rooms created, wait a minute")
 		return
 	}
 
@@ -632,17 +669,17 @@ func (c *Client) handleCreate(env Envelope) {
 	json.Unmarshal(env.Payload, &request) // no payload, or no area, is fine
 	if request.Area != nil {
 		if err := request.Area.Validate(); err != nil {
-			c.sendError(env.RoomID, "invalid area: "+err.Error())
+			c.sendError(env.RoomID, codeInvalidArea, "invalid area: "+err.Error())
 			return
 		}
 	}
 	if c.app.cfg.ZKMode == zkModeEnforce && request.Area == nil {
-		c.sendError(env.RoomID, "this server requires an area: send payload.area with minLat, maxLat, minLon, maxLon")
+		c.sendError(env.RoomID, codeAreaRequired, "this server requires an area: send payload.area with minLat, maxLat, minLon, maxLon")
 		return
 	}
 
 	if err := c.app.hub.CreateRoom(env.RoomID, c, request.Area); err != nil {
-		c.sendError(env.RoomID, err.Error())
+		c.sendClientError(env.RoomID, err)
 		return
 	}
 	c.Send(envelope("room_created", env.RoomID, map[string]string{"status": "ready"}))
@@ -653,12 +690,12 @@ func (c *Client) handleCreate(env Envelope) {
 func (c *Client) handleJoin(env Envelope) {
 	// Limiting attempts per IP is what stops someone guessing room IDs.
 	if !c.app.joinRate.Allow(c.IP) {
-		c.sendError(env.RoomID, "too many join attempts, wait a minute")
+		c.sendError(env.RoomID, codeRateLimited, "too many join attempts, wait a minute")
 		return
 	}
 	area, exists := c.app.hub.RoomArea(env.RoomID)
 	if !exists {
-		c.sendError(env.RoomID, errRoomNotFound.Error())
+		c.sendClientError(env.RoomID, errRoomNotFound)
 		return
 	}
 
@@ -666,9 +703,9 @@ func (c *Client) handleJoin(env Envelope) {
 	if hasLegacy, legacyErr := checkLegacyProof(env.Payload); hasLegacy {
 		switch {
 		case c.app.cfg.ZKMode == zkModeEnforce:
-			c.sendError(env.RoomID, "this server requires a real location proof: send join_room without a payload and answer the challenge")
+			c.sendError(env.RoomID, codeProofRequired, "this server requires a real location proof: send join_room without a payload and answer the challenge")
 		case legacyErr != nil:
-			c.sendError(env.RoomID, "zk-snark verification failed: "+legacyErr.Error())
+			c.sendError(env.RoomID, codeOutsideArea, "zk-snark verification failed: "+legacyErr.Error())
 		default:
 			c.admit(env.RoomID)
 		}
@@ -684,7 +721,7 @@ func (c *Client) handleJoin(env Envelope) {
 
 	// Real proof required: send a challenge.
 	if c.app.verifier == nil {
-		c.sendError(env.RoomID, "real location proofs are not set up on this server (missing verifying key)")
+		c.sendError(env.RoomID, codeProofUnavailable, "real location proofs are not set up on this server (missing verifying key)")
 		return
 	}
 	nonce := NewNonce()
@@ -702,11 +739,11 @@ func (c *Client) handleProof(env Envelope) {
 	c.pending = nil
 
 	if pending == nil {
-		c.sendError(env.RoomID, "no challenge is waiting: send join_room first")
+		c.sendError(env.RoomID, codeNoChallenge, "no challenge is waiting: send join_room first")
 		return
 	}
 	if time.Now().After(pending.expires) {
-		c.sendError(pending.roomID, "the challenge expired, send join_room again")
+		c.sendError(pending.roomID, codeChallengeExpired, "the challenge expired, send join_room again")
 		return
 	}
 
@@ -719,7 +756,7 @@ func (c *Client) handleProof(env Envelope) {
 	// This runs without the hub's lock, so a slow check cannot stall other rooms.
 	if err := c.app.verifier.Verify(answer.Proof, pending.area, pending.nonce); err != nil {
 		log.Printf("[ZK] Proof from %s for room %s rejected: %v", c.ID, pending.roomID, err)
-		c.sendError(pending.roomID, "zk-snark verification failed: "+err.Error())
+		c.sendError(pending.roomID, codeProofInvalid, "zk-snark verification failed: "+err.Error())
 		return
 	}
 	log.Printf("[ZK] Groth16 proof from %s verified for room %s", c.ID, pending.roomID)
@@ -728,7 +765,7 @@ func (c *Client) handleProof(env Envelope) {
 
 func (c *Client) admit(roomID string) {
 	if err := c.app.hub.AdmitPeer(roomID, c); err != nil {
-		c.sendError(roomID, err.Error())
+		c.sendClientError(roomID, err)
 	}
 }
 

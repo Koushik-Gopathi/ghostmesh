@@ -21,9 +21,9 @@ and the laptop setup already working. For someone learning the tools, expect
 | 7 | [Seal setup messages with the QR secret](#7-seal-setup-messages-with-the-qr-secret) | Medium | 4–6 h | Yes | Not started |
 | 8 | [Relay for strict networks](#8-relay-for-strict-networks) | Medium | 1–3 h | No | Not started |
 | 9 | [Resume interrupted transfers](#9-resume-interrupted-transfers) | Low | 4–6 h | Yes | Not started |
-| 10 | [Error codes instead of English text](#10-error-codes-instead-of-english-text) | Low | 1 h | Yes | Not started |
+| 10 | [Error codes instead of English text](#10-error-codes-instead-of-english-text) | Low | 1 h | Yes | **Done** |
 | 11 | [App icon and splash](#11-app-icon-and-splash) | Low | 30 min | No | **Done** |
-| 12 | [Tests](#12-tests) | Low | 4 h | No | Not started |
+| 12 | [Tests](#12-tests) | Low | 4 h | No | Partly done: server tests back |
 | 13 | [iPhone app](#13-iphone-app) | Later | 1–2 days | No | Not started |
 
 **Remaining for 1–5 (a solid demo): about 1 day. Everything left except iPhone: about 4 days.**
@@ -209,6 +209,10 @@ the sender continues from there after a reconnect.
 
 ## 10. Error codes instead of English text
 
+**Status: done.** Every server error carries a `code` (listed in `PROTOCOL.md`).
+The app picks its error screen from the code, and still reads the message for
+older servers that send none.
+
 **Problem.** The app decides which error to show by searching the server's
 English message. Changing the wording breaks it.
 
@@ -227,6 +231,9 @@ Replace the Expo default images in `assets/images/`. 30 min.
 ---
 
 ## 12. Tests
+
+**Status: partly done.** The server tests are back in `server/main_test.go`, plus
+tests for the error codes. App tests are still to do.
 
 - Restore the 40 server tests from git (commit `9f1d82c`, `server/main_test.go`) and trim them to the current server: 30 min.
 - App unit tests for QR parsing, file chunking and error mapping: 3–4 h.

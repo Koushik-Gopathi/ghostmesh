@@ -67,7 +67,28 @@ fill up memory.
 | `peer_joined` | Website | The app joined. Create the WebRTC offer now |
 | `peer_left` | Whoever is still there | The other device disconnected. `payload.roomClosed` is `true` when the room is gone |
 | `room_expired` | Website | Nobody joined within 10 minutes. Create a new room |
-| `error` | Sender | Something was refused. `payload.message` says why |
+| `error` | Sender | Something was refused. `payload.code` says what, for programs; `payload.message` says why, for people |
+
+Error codes (`payload.code`). Decide what to show from the code, never by
+reading the message, which may be reworded:
+
+| `code` | When |
+|---|---|
+| `room_not_found` | No room with that ID (closed, expired, or never created on this server) |
+| `room_full` | The room already has two devices |
+| `room_exists` | `create_room` with an ID that is taken |
+| `already_in_room` | This connection is already in a room |
+| `invalid_room_id` | The room ID is not 4–64 letters, digits, `-` or `_` |
+| `server_full` | The server is at its room limit |
+| `rate_limited` | Too many messages, rooms or join attempts; wait and retry |
+| `invalid_area` | `create_room` sent an area that is not a real rectangle |
+| `area_required` | Enforce mode: `create_room` must send an area |
+| `proof_required` | Enforce mode: the placeholder proof is refused |
+| `outside_area` | The placeholder proof says the device is outside |
+| `proof_invalid` | A real proof failed verification |
+| `proof_unavailable` | The server has no verifying key |
+| `no_challenge` | A `proof` arrived with no challenge waiting |
+| `challenge_expired` | The challenge timed out; send `join_room` again |
 
 Rules the server enforces:
 

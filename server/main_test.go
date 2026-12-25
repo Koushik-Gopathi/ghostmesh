@@ -962,3 +962,105 @@ func TestShippedKeysWorkWithDefaultSettings(t *testing.T) {
 		t.Fatal("server started without its verifier even though the key file exists")
 	}
 }
+
+// ---- error codes ---------------------------------------------------------------
+
+// expectCode reads the next error and checks its machine-readable code. Clients
+// decide what to show from the code, so rewording a message can't break them.
+func (p *peer) expectCode(code string) {
+	p.t.Helper()
+	var payload struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	env := p.expect("error")
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		p.t.Fatalf("error payload is not JSON: %s", env.Payload)
+	}
+	if payload.Code != code {
+		p.t.Fatalf("expected code %q, got %q (message %q)", code, payload.Code, payload.Message)
+	}
+	if payload.Message == "" {
+		p.t.Fatalf("code %q came without a message", code)
+	}
+}
+
+func TestErrorsCarryCodes(t *testing.T) {
+	_, url := startApp(t, testConfig())
+	host, _ := openRoom(t, url, "room1")
+
+	c := dial(t, url)
+	c.send("join_room", "nope1", legacyInside)
+	c.expectCode("room_not_found")
+
+	c = dial(t, url)
+	c.send("join_room", "room1", legacyInside)
+	c.expectCode("room_full")
+
+	c = dial(t, url)
+	c.send("create_room", "room1", nil)
+	c.expectCode("room_exists")
+
+	c = dial(t, url)
+	c.send("create_room", "ab", nil)
+	c.expectCode("invalid_room_id")
+
+	host.send("create_room", "room2", nil)
+	host.expectCode("already_in_room")
+
+	c = dial(t, url)
+	c.send("create_room", "room3", map[string]any{"area": Area{MinLat: 10, MaxLat: 5, MinLon: 0, MaxLon: 9}})
+	c.expectCode("invalid_area")
+
+	// The placeholder proof saying "outside".
+	gate := dial(t, url)
+	gate.send("create_room", "gated", map[string]any{"area": campus})
+	gate.expect("room_created")
+	c = dial(t, url)
+	c.send("join_room", "gated", legacyOutside)
+	c.expectCode("outside_area")
+
+	// A real but bad proof.
+	c = dial(t, url)
+	c.send("join_room", "gated", nil)
+	readChallenge(t, c)
+	c.send("proof", "gated", map[string]string{"proof": base64.StdEncoding.EncodeToString(make([]byte, 256))})
+	c.expectCode("proof_invalid")
+
+	c = dial(t, url)
+	c.send("proof", "gated", map[string]string{"proof": "x"})
+	c.expectCode("no_challenge")
+}
+
+func TestEnforceModeErrorCodes(t *testing.T) {
+	cfg := testConfig()
+	cfg.ZKMode = zkModeEnforce
+	_, url := startApp(t, cfg)
+
+	c := dial(t, url)
+	c.send("create_room", "room0", nil)
+	c.expectCode("area_required")
+
+	host := dial(t, url)
+	host.send("create_room", "room1", map[string]any{"area": campus})
+	host.expect("room_created")
+	c = dial(t, url)
+	c.send("join_room", "room1", legacyInside)
+	c.expectCode("proof_required")
+}
+
+func TestRateLimitErrorCode(t *testing.T) {
+	cfg := testConfig()
+	cfg.Limits.JoinsPerMinute = 8 // burst of 3
+	_, url := startApp(t, cfg)
+	c := dial(t, url)
+	for i := 0; i < 10; i++ {
+		c.send("join_room", fmt.Sprintf("guess%d", i), legacyInside)
+		var payload struct{ Code string }
+		json.Unmarshal(c.expect("error").Payload, &payload)
+		if payload.Code == "rate_limited" {
+			return
+		}
+	}
+	t.Fatal("never got a rate_limited code")
+}
