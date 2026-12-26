@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1096,5 +1097,89 @@ func TestRelaySettingsFromEnvironment(t *testing.T) {
 	t.Setenv("TURN_CREDENTIAL", "")
 	if _, err := LoadConfig(); err == nil {
 		t.Fatal("TURN_URLS without a credential was accepted")
+	}
+}
+
+// ---- the WebAssembly prover (what the phone runs) --------------------------------
+
+// buildWasmProver compiles cmd/prover-wasm and returns a function that runs it
+// in Node.js the way the phone's web view will: load the proving key, then ask
+// for a proof. Skips when Node.js is not installed.
+func buildWasmProver(t *testing.T) func(input map[string]any) map[string]string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	dir := t.TempDir()
+	wasm := filepath.Join(dir, "prover.wasm")
+	build := exec.Command("go", "build", "-o", wasm, "./cmd/prover-wasm")
+	build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build prover: %v\n%s", err, out)
+	}
+	goroot, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wasmExec := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")
+	harness := filepath.Join(dir, "harness.js")
+	script := `
+const fs = require("fs");
+require(process.argv[2]);
+(async () => {
+  const go = new Go();
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[3]), go.importObject);
+  go.run(instance);
+  const loaded = ghostmeshLoadKey(new Uint8Array(fs.readFileSync(process.argv[4])));
+  if (loaded) { console.log(JSON.stringify({ error: loaded })); process.exit(0); }
+  console.log(ghostmeshProve(process.argv[5]));
+  process.exit(0);
+})();
+`
+	if err := os.WriteFile(harness, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func(input map[string]any) map[string]string {
+		t.Helper()
+		raw, _ := json.Marshal(input)
+		out, err := exec.Command(node, harness, wasmExec, wasm, "zk/geofence.pk", string(raw)).Output()
+		if err != nil {
+			t.Fatalf("run prover: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		var result map[string]string
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &result); err != nil {
+			t.Fatalf("prover printed %q", out)
+		}
+		return result
+	}
+}
+
+func TestWasmProverMakesProofsTheServerAccepts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a WebAssembly binary")
+	}
+	prove := buildWasmProver(t)
+	verifier, err := LoadVerifier("zk/geofence.vk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := geofence.NewNonce()
+
+	inside := prove(map[string]any{"lat": insideLat, "lon": insideLon, "area": campus, "nonce": nonce.String()})
+	if inside["error"] != "" {
+		t.Fatalf("prover failed for a point inside: %s", inside["error"])
+	}
+	if err := verifier.Verify(inside["proof"], campus, nonce); err != nil {
+		t.Fatalf("server rejected the WebAssembly proof: %v", err)
+	}
+	if err := verifier.Verify(inside["proof"], campus, geofence.NewNonce()); err == nil {
+		t.Fatal("WebAssembly proof was accepted for a different challenge")
+	}
+
+	outside := prove(map[string]any{"lat": outsideLat, "lon": outsideLon, "area": campus, "nonce": nonce.String()})
+	if outside["proof"] != "" || outside["error"] == "" {
+		t.Fatalf("a point outside the area produced a proof: %v", outside)
 	}
 }

@@ -47,7 +47,8 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "lint": "expo lint",
-    "test": "jest"
+    "test": "jest",
+    "build:prover": "node scripts/build-prover.js"
   },
   "private": true,
   "jest": {
