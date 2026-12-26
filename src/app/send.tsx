@@ -1,5 +1,3 @@
-import * as DocumentPicker from "expo-document-picker";
-import { File } from "expo-file-system";
 import { Redirect, router } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -12,6 +10,7 @@ import { Screen } from "@/components/screen";
 import { formatBytes } from "@/lib/format";
 import { goBack } from "@/lib/navigation";
 import { addToOutbox, iconFor, removeFromOutbox, useOutbox } from "@/lib/outbox";
+import { pickFiles } from "@/lib/picker";
 import { useSession } from "@/lib/session";
 import { resetSend } from "@/lib/transfer";
 import { colors, space, text } from "@/theme";
@@ -27,28 +26,18 @@ export default function SendScreen() {
   const total = files.reduce((sum, file) => sum + file.bytes, 0);
 
   // Opens the phone's own Files app. The user can pick one file or many.
-  async function pickFiles() {
+  async function chooseFiles() {
     if (picking) return;
     setPicking(true);
     setError(null);
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        multiple: true,
-        // Copy into the app's cache so the file can still be read when we send it.
-        copyToCacheDirectory: true,
-      });
-      if (result.canceled) return;
-
-      addToOutbox(
-        result.assets.map((asset) => ({
-          uri: asset.uri,
-          name: asset.name,
-          // Some sources (Google Photos, cloud files) report no size. The file has
-          // been copied to the cache by now, so read its real size from disk.
-          bytes: asset.size || new File(asset.uri).size,
-          mimeType: asset.mimeType ?? null,
-        })),
-      );
+      const { files: picked, unreadable } = await pickFiles();
+      addToOutbox(picked);
+      if (unreadable.length > 0) {
+        setError(
+          `Couldn't read ${unreadable.join(", ")}. If it's only in the cloud (for example Google Photos), download it to the phone first.`,
+        );
+      }
     } catch {
       setError("Couldn't open your files. Please try again.");
     } finally {
@@ -85,7 +74,7 @@ export default function SendScreen() {
       <View style={styles.actions}>
         <SecondaryButton
           label={picking ? "Opening files…" : files.length === 0 ? "Choose files" : "+ Add more"}
-          onPress={pickFiles}
+          onPress={chooseFiles}
         />
         <PrimaryButton label="Send" disabled={files.length === 0} onPress={() => {
             resetSend(); // start the next transfer from a clean state

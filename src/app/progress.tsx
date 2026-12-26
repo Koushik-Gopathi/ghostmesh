@@ -6,7 +6,7 @@ import { Brand } from "@/components/brand";
 import { PrimaryButton, SecondaryButton } from "@/components/buttons";
 import { ProgressBar } from "@/components/progress-bar";
 import { Screen } from "@/components/screen";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatSecondsLeft, transferRate } from "@/lib/format";
 import { goBack } from "@/lib/navigation";
 import { clearOutbox, useOutbox } from "@/lib/outbox";
 import { useSession } from "@/lib/session";
@@ -40,6 +40,12 @@ export default function ProgressScreen() {
 
   const total = send.totalBytes || files.reduce((sum, file) => sum + file.bytes, 0);
   const percent = total === 0 ? 0 : Math.floor((send.sentBytes / total) * 100);
+  const rate =
+    send.status === "sending" && send.startedAt
+      ? transferRate(send.sentBytes, total, Date.now() - send.startedAt)
+      : null;
+  const speed = rate && rate.bytesPerSecond > 0 ? `${formatBytes(rate.bytesPerSecond)}/s` : "";
+  const timeLeft = rate ? formatSecondsLeft(rate.secondsLeft) : "";
   const title =
     send.status === "sending" && send.currentName ? `Sending ${send.currentName}` : TITLES[send.status];
 
@@ -72,6 +78,12 @@ export default function ProgressScreen() {
         {formatBytes(send.sentBytes)} of {formatBytes(total)}
         {files.length > 1 ? ` · ${files.length} files` : ""}
       </Text>
+      {speed ? (
+        <Text style={styles.detail}>
+          {speed}
+          {timeLeft ? ` · ${timeLeft}` : ""}
+        </Text>
+      ) : null}
 
       {send.status === "sending" ? (
         <View style={styles.note}>

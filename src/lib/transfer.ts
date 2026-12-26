@@ -28,9 +28,11 @@ export type SendState = {
   currentName: string | null;
   sentBytes: number;
   totalBytes: number;
+  /** When this transfer started (ms since epoch), for speed and time left. */
+  startedAt: number | null;
 };
 
-const IDLE_SEND: SendState = { status: "idle", currentName: null, sentBytes: 0, totalBytes: 0 };
+const IDLE_SEND: SendState = { status: "idle", currentName: null, sentBytes: 0, totalBytes: 0, startedAt: null };
 
 let sendState: SendState = IDLE_SEND;
 let cancelRequested = false;
@@ -59,18 +61,19 @@ export async function sendFiles(files: OutgoingFile[]) {
   const channel = getChannel();
   const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
   if (!channel) {
-    setSendState({ status: "failed", currentName: null, sentBytes: 0, totalBytes });
+    setSendState({ startedAt: null, status: "failed", currentName: null, sentBytes: 0, totalBytes });
     return;
   }
 
   cancelRequested = false;
   let sentBytes = 0;
-  setSendState({ status: "sending", currentName: files[0]?.name ?? null, sentBytes, totalBytes });
+  const startedAt = Date.now();
+  setSendState({ startedAt, status: "sending", currentName: files[0]?.name ?? null, sentBytes, totalBytes });
 
   try {
     for (const [index, file] of files.entries()) {
       const id = `${Date.now()}-${index}`;
-      setSendState({ status: "sending", currentName: file.name, sentBytes, totalBytes });
+      setSendState({ startedAt, status: "sending", currentName: file.name, sentBytes, totalBytes });
 
       const handle = new File(file.uri).open(FileMode.ReadOnly);
       try {
@@ -84,7 +87,7 @@ export async function sendFiles(files: OutgoingFile[]) {
         while (offset < size) {
           if (cancelRequested) {
             channel.send(JSON.stringify({ type: "file-cancel", id }));
-            setSendState({ status: "cancelled", currentName: file.name, sentBytes, totalBytes });
+            setSendState({ startedAt, status: "cancelled", currentName: file.name, sentBytes, totalBytes });
             return;
           }
           if (channel.readyState !== "open") throw new Error("channel closed");
@@ -102,7 +105,7 @@ export async function sendFiles(files: OutgoingFile[]) {
           // Update the screen about every 256 KB, and let the UI breathe.
           if (sinceUpdate >= 256 * 1024) {
             sinceUpdate = 0;
-            setSendState({ status: "sending", currentName: file.name, sentBytes, totalBytes });
+            setSendState({ startedAt, status: "sending", currentName: file.name, sentBytes, totalBytes });
             await pause(0);
           }
         }
@@ -115,9 +118,9 @@ export async function sendFiles(files: OutgoingFile[]) {
 
     // Wait for the last pieces to actually leave the phone.
     await waitForRoom(channel);
-    setSendState({ status: "done", currentName: null, sentBytes: totalBytes, totalBytes });
+    setSendState({ startedAt, status: "done", currentName: null, sentBytes: totalBytes, totalBytes });
   } catch {
-    setSendState({ status: "failed", currentName: sendState.currentName, sentBytes, totalBytes });
+    setSendState({ startedAt, status: "failed", currentName: sendState.currentName, sentBytes, totalBytes });
   }
 }
 
