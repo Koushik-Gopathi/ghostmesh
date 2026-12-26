@@ -130,6 +130,11 @@ export function resetSend() {
   if (sendState.status !== "idle") setSendState(IDLE_SEND);
 }
 
+/** The current send progress, for code outside React. Screens use useSendState(). */
+export function getSendState(): SendState {
+  return sendState;
+}
+
 export function useSendState(): SendState {
   return useSyncExternalStore(
     (listener) => {
@@ -285,6 +290,11 @@ export function clearTransfers() {
   } catch {
     // nothing to delete
   }
+}
+
+/** Files received so far, for code outside React. Screens use useReceivedFiles(). */
+export function getReceivedFiles(): ReceivedFile[] {
+  return received;
 }
 
 export function useReceivedFiles(): ReceivedFile[] {
