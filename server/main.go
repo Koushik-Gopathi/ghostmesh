@@ -14,7 +14,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -34,14 +33,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark/backend/groth16"
-	"github.com/consensys/gnark/constraint"
-	"github.com/consensys/gnark/frontend"
-	"github.com/consensys/gnark/frontend/cs/r1cs"
 	"github.com/consensys/gnark/logger"
 	"github.com/gorilla/websocket"
 	"golang.org/x/time/rate"
+
+	"ghostmesh/server/geofence"
 )
 
 // ============================================================================
@@ -761,7 +758,7 @@ func (c *Client) handleJoin(env Envelope) {
 		c.sendError(env.RoomID, codeProofUnavailable, "real location proofs are not set up on this server (missing verifying key)")
 		return
 	}
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 	c.pending = &challenge{roomID: env.RoomID, nonce: nonce, area: *area, expires: time.Now().Add(challengeTTL)}
 	c.Send(envelope("challenge", env.RoomID, map[string]any{
 		"nonce": nonce.String(), "area": area, "expiresIn": int(challengeTTL.Seconds()),
@@ -952,94 +949,14 @@ func clientIP(r *http.Request, trustProxy bool) string {
 const (
 	challengeTTL  = 60 * time.Second // how long a phone has to answer a challenge
 	maxProofBytes = 4096
-
-	// Circuits only understand whole, non-negative numbers. So a coordinate in
-	// degrees becomes "microdegrees, shifted to be positive":
-	//
-	//	latitude  17.385044  ->  (17.385044 + 90)  * 1,000,000 = 107385044
-	//	longitude 78.486671  ->  (78.486671 + 180) * 1,000,000 = 258486671
-	latShift = 90 * 1_000_000
-	lonShift = 180 * 1_000_000
 )
 
+// The circuit itself lives in the geofence package, shared with the
+// WebAssembly prover that runs on the phone.
+type Area = geofence.Area
+
 // proofCurve is the elliptic curve every proof uses.
-const proofCurve = ecc.BN254
-
-// Area is a rectangle on the map, in signed microdegrees
-// (degrees multiplied by 1,000,000). Example: 17.3843 degrees is 17384300.
-type Area struct {
-	MinLat int64 `json:"minLat"`
-	MaxLat int64 `json:"maxLat"`
-	MinLon int64 `json:"minLon"`
-	MaxLon int64 `json:"maxLon"`
-}
-
-// Validate checks the rectangle is a real place on Earth and not inside out.
-func (a Area) Validate() error {
-	switch {
-	case a.MinLat < -latShift || a.MaxLat > latShift:
-		return errors.New("latitude must be between -90 and 90 degrees")
-	case a.MinLon < -lonShift || a.MaxLon > lonShift:
-		return errors.New("longitude must be between -180 and 180 degrees")
-	case a.MinLat >= a.MaxLat || a.MinLon >= a.MaxLon:
-		return errors.New("area is empty: min must be smaller than max")
-	}
-	return nil
-}
-
-// GeofenceCircuit is the statement being proven. gnark reads the struct tags:
-// fields tagged "public" are known to the verifier, the rest stay secret.
-type GeofenceCircuit struct {
-	// Private: only the prover knows these.
-	Lat frontend.Variable
-	Lon frontend.Variable
-
-	// Public: the server supplies these when it verifies.
-	MinLat frontend.Variable `gnark:",public"`
-	MaxLat frontend.Variable `gnark:",public"`
-	MinLon frontend.Variable `gnark:",public"`
-	MaxLon frontend.Variable `gnark:",public"`
-	Nonce  frontend.Variable `gnark:",public"`
-}
-
-// Define lists the rules a valid proof must satisfy.
-func (c *GeofenceCircuit) Define(api frontend.API) error {
-	// The point is inside the box.
-	api.AssertIsLessOrEqual(c.MinLat, c.Lat)
-	api.AssertIsLessOrEqual(c.Lat, c.MaxLat)
-	api.AssertIsLessOrEqual(c.MinLon, c.Lon)
-	api.AssertIsLessOrEqual(c.Lon, c.MaxLon)
-
-	// Tie the proof to this one challenge. A public input that appears in no
-	// rule is not actually bound to the proof, so the nonce must take part in
-	// a real constraint. Multiplying it by a private value does that.
-	api.AssertIsEqual(api.Mul(c.Nonce, c.Lat), api.Mul(c.Lat, c.Nonce))
-	return nil
-}
-
-// CompileCircuit turns the circuit into the constraint system a prover needs.
-// The server itself never calls this: checking a proof needs only the key.
-func CompileCircuit() (constraint.ConstraintSystem, error) {
-	return frontend.Compile(proofCurve.ScalarField(), r1cs.NewBuilder, &GeofenceCircuit{})
-}
-
-// publicInputs is the part of the circuit the server fills in.
-func publicInputs(area Area, nonce *big.Int) GeofenceCircuit {
-	return GeofenceCircuit{
-		MinLat: area.MinLat + latShift,
-		MaxLat: area.MaxLat + latShift,
-		MinLon: area.MinLon + lonShift,
-		MaxLon: area.MaxLon + lonShift,
-		Nonce:  nonce,
-	}
-}
-
-// NewNonce returns a fresh random challenge that fits in the curve's field.
-func NewNonce() *big.Int {
-	buf := make([]byte, 31) // 248 bits: always below the 254-bit field size
-	rand.Read(buf)
-	return new(big.Int).SetBytes(buf)
-}
+const proofCurve = geofence.Curve
 
 // Verifier checks location proofs. It holds only the verifying key, which is
 // public. It can check proofs but could never make one.
@@ -1075,20 +992,7 @@ func (v *Verifier) Verify(proofBase64 string, area Area, nonce *big.Int) error {
 	if err != nil {
 		return errors.New("proof is not valid base64")
 	}
-	proof := groth16.NewProof(proofCurve)
-	if _, err := proof.ReadFrom(bytes.NewReader(raw)); err != nil {
-		return errors.New("proof is not in the expected format")
-	}
-
-	inputs := publicInputs(area, nonce)
-	publicWitness, err := frontend.NewWitness(&inputs, proofCurve.ScalarField(), frontend.PublicOnly())
-	if err != nil {
-		return fmt.Errorf("build public witness: %w", err)
-	}
-	if err := groth16.Verify(proof, v.vk, publicWitness); err != nil {
-		return errors.New("proof is not valid for this area and challenge")
-	}
-	return nil
+	return geofence.Verify(v.vk, raw, area, nonce)
 }
 
 // A challenge is the server asking one phone: "prove you are inside this

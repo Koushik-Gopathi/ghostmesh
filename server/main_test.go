@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"math"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -17,9 +15,10 @@ import (
 
 	"github.com/consensys/gnark/backend/groth16"
 	"github.com/consensys/gnark/constraint"
-	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/logger"
 	"github.com/gorilla/websocket"
+
+	"ghostmesh/server/geofence"
 )
 
 // ---- shared test setup ----------------------------------------------------
@@ -41,7 +40,7 @@ const (
 func TestMain(m *testing.M) {
 	logger.Disable()
 
-	ccs, err := CompileCircuit()
+	ccs, err := geofence.Compile()
 	if err != nil {
 		panic(err)
 	}
@@ -226,7 +225,7 @@ func proveFor(t *testing.T, lat, lon float64, area Area, nonceText string) strin
 	if !ok {
 		t.Fatalf("bad nonce %q", nonceText)
 	}
-	proof, err := ProveLocation(testCCS, testPK, lat, lon, area, nonce)
+	proof, err := geofence.Prove(testCCS, testPK, lat, lon, area, nonce)
 	if err != nil {
 		t.Fatalf("prove: %v", err)
 	}
@@ -253,33 +252,6 @@ func readChallenge(t *testing.T, p *peer) challengePayload {
 // The server only ever CHECKS proofs. Making one is the phone's job, so the
 // prover lives here with the tests. It is the reference for what the phone's
 // prover must do.
-
-// Microdegrees converts degrees to signed microdegrees.
-func Microdegrees(degrees float64) int64 {
-	return int64(math.Round(degrees * 1_000_000))
-}
-
-// ProveLocation makes a proof that the point (in degrees) is inside the area,
-// bound to the nonce. It fails if the point is outside: no valid proof exists.
-func ProveLocation(ccs constraint.ConstraintSystem, pk groth16.ProvingKey, latDegrees, lonDegrees float64, area Area, nonce *big.Int) ([]byte, error) {
-	assignment := publicInputs(area, nonce)
-	assignment.Lat = Microdegrees(latDegrees) + latShift
-	assignment.Lon = Microdegrees(lonDegrees) + lonShift
-
-	witness, err := frontend.NewWitness(&assignment, proofCurve.ScalarField())
-	if err != nil {
-		return nil, err
-	}
-	proof, err := groth16.Prove(ccs, pk, witness)
-	if err != nil {
-		return nil, err
-	}
-	var out bytes.Buffer
-	if _, err := proof.WriteTo(&out); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
-}
 
 // VerifyLocation checks raw proof bytes the way the server does.
 func VerifyLocation(vk groth16.VerifyingKey, proof []byte, area Area, nonce *big.Int) error {
@@ -772,7 +744,7 @@ func TestHealthEndpoint(t *testing.T) {
 
 func circuitSetup(t *testing.T) (groth16.ProvingKey, groth16.VerifyingKey, func(lat, lon float64, area Area, nonce *big.Int) ([]byte, error)) {
 	t.Helper()
-	ccs, err := CompileCircuit()
+	ccs, err := geofence.Compile()
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
@@ -781,14 +753,14 @@ func circuitSetup(t *testing.T) (groth16.ProvingKey, groth16.VerifyingKey, func(
 		t.Fatalf("setup: %v", err)
 	}
 	prove := func(lat, lon float64, area Area, nonce *big.Int) ([]byte, error) {
-		return ProveLocation(ccs, pk, lat, lon, area, nonce)
+		return geofence.Prove(ccs, pk, lat, lon, area, nonce)
 	}
 	return pk, vk, prove
 }
 
 func TestProofInsideAreaVerifies(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 
 	proof, err := prove(insideLat, insideLon, campus, nonce)
 	if err != nil {
@@ -801,7 +773,7 @@ func TestProofInsideAreaVerifies(t *testing.T) {
 
 func TestPointOutsideAreaCannotBeProven(t *testing.T) {
 	_, _, prove := circuitSetup(t)
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 
 	if _, err := prove(outsideLat, outsideLon, campus, nonce); err == nil {
 		t.Fatal("a point outside the area produced a proof")
@@ -810,8 +782,8 @@ func TestPointOutsideAreaCannotBeProven(t *testing.T) {
 
 func TestProofIsBoundToItsNonce(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce := NewNonce()
-	otherNonce := NewNonce()
+	nonce := geofence.NewNonce()
+	otherNonce := geofence.NewNonce()
 
 	proof, err := prove(insideLat, insideLon, campus, nonce)
 	if err != nil {
@@ -824,7 +796,7 @@ func TestProofIsBoundToItsNonce(t *testing.T) {
 
 func TestProofIsBoundToItsArea(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 
 	// The cheat: draw a box around where you really are, prove that,
 	// then present the proof for the campus.
@@ -840,7 +812,7 @@ func TestProofIsBoundToItsArea(t *testing.T) {
 
 func TestGarbageProofIsRejected(t *testing.T) {
 	_, vk, _ := circuitSetup(t)
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 
 	for name, proof := range map[string][]byte{
 		"empty":     {},
@@ -855,7 +827,7 @@ func TestGarbageProofIsRejected(t *testing.T) {
 
 func TestTamperedProofIsRejected(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 
 	proof, err := prove(insideLat, insideLon, campus, nonce)
 	if err != nil {
@@ -869,7 +841,7 @@ func TestTamperedProofIsRejected(t *testing.T) {
 
 func TestEdgesOfTheAreaCount(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 
 	// Exactly on the corner is still inside.
 	proof, err := prove(17.384300, 78.485200, campus, nonce)
@@ -887,7 +859,7 @@ func TestEdgesOfTheAreaCount(t *testing.T) {
 
 func TestNegativeCoordinatesWork(t *testing.T) {
 	_, vk, prove := circuitSetup(t)
-	nonce := NewNonce()
+	nonce := geofence.NewNonce()
 
 	// Southern and western hemispheres have negative degrees.
 	rio := Area{MinLat: -22_920_000, MaxLat: -22_900_000, MinLon: -43_190_000, MaxLon: -43_170_000}
@@ -943,8 +915,8 @@ func TestShippedKeysWorkWithDefaultSettings(t *testing.T) {
 		t.Fatalf("zk/geofence.pk is not a valid proving key: %v", err)
 	}
 
-	nonce := NewNonce()
-	proof, err := ProveLocation(testCCS, pk, insideLat, insideLon, campus, nonce)
+	nonce := geofence.NewNonce()
+	proof, err := geofence.Prove(testCCS, pk, insideLat, insideLon, campus, nonce)
 	if err != nil {
 		t.Fatal(err)
 	}
