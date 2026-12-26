@@ -1,6 +1,6 @@
 # GhostMesh: specs for unfinished work
 
-Status as of commit `1f321bb`. Working today: scan QR, join room, direct
+Status as of branch `feat/no-website-specs`. Working today: scan QR, join room, direct
 WebRTC link, send small files phone → laptop.
 
 Done so far: spec 4 (`df254bc`), spec 11 (`f310e5e`), and part of spec 1 (`1f321bb`).
@@ -12,18 +12,18 @@ and the laptop setup already working. For someone learning the tools, expect
 
 | # | Spec | Priority | Estimate | Needs the website too? | Status |
 |---|---|---|---|---|---|
-| 1 | [Video and large files](#1-video-and-large-files) | High | 3–4 h | Yes (receiving side) | Partly done: real file size fixed |
-| 2 | [Stay connected in the background](#2-stay-connected-in-the-background) | High | 3–5 h | No | Not started |
+| 1 | [Video and large files](#1-video-and-large-files) | High | 3–4 h | Yes (receiving side) | App side done; website side left |
+| 2 | [Stay connected in the background](#2-stay-connected-in-the-background) | High | 3–5 h | No | Built, not tested on a phone |
 | 3 | [Use the Render server everywhere](#3-use-the-render-server-everywhere) | High | 15 min | Yes (one line) | Waiting on the website |
 | 4 | [Honest "Verifying" screen](#4-honest-verifying-screen) | High | 15 min | No | **Done** |
 | 5 | [Laptop → phone transfer](#5-laptop--phone-transfer) | High | 30 min – 2 h | Yes | Not started |
-| 6 | [Location proof on the phone](#6-location-proof-on-the-phone) | Medium | 5–7 h | No | Not started |
+| 6 | [Location proof on the phone](#6-location-proof-on-the-phone) | Medium | 5–7 h | Yes (send areas) | App side done, not tested on a phone |
 | 7 | [Seal setup messages with the QR secret](#7-seal-setup-messages-with-the-qr-secret) | Medium | 4–6 h | Yes | Not started |
-| 8 | [Relay for strict networks](#8-relay-for-strict-networks) | Medium | 1–3 h | No | Not started |
+| 8 | [Relay for strict networks](#8-relay-for-strict-networks) | Medium | 1–3 h | No | Server + app ready; needs TURN account |
 | 9 | [Resume interrupted transfers](#9-resume-interrupted-transfers) | Low | 4–6 h | Yes | Not started |
 | 10 | [Error codes instead of English text](#10-error-codes-instead-of-english-text) | Low | 1 h | Yes | **Done** |
 | 11 | [App icon and splash](#11-app-icon-and-splash) | Low | 30 min | No | **Done** |
-| 12 | [Tests](#12-tests) | Low | 4 h | No | Partly done: server tests back |
+| 12 | [Tests](#12-tests) | Low | 4 h | No | **Done** |
 | 13 | [iPhone app](#13-iphone-app) | Later | 1–2 days | No | Not started |
 
 **Remaining for 1–5 (a solid demo): about 1 day. Everything left except iPhone: about 4 days.**
@@ -32,7 +32,10 @@ and the laptop setup already working. For someone learning the tools, expect
 
 ## 1. Video and large files
 
-**Status: partly done.** Cause 2 (size 0) is fixed in `1f321bb`: the app reads
+**App side done:** pick without copying, real size, unreadable-file message,
+speed and time left, with tests. Left: the website writes big files to disk.
+
+**Earlier status: partly done.** Cause 2 (size 0) is fixed in `1f321bb`: the app reads
 the size from disk when the picker gives none, and announces the on-disk size.
 Causes 1 and 3 remain.
 
@@ -75,6 +78,11 @@ but the code shows three likely causes:
 ---
 
 ## 2. Stay connected in the background
+
+**Status: built, not yet tested on a phone.** A small local native module
+(`modules/keep-alive`) runs an Android foreground service with a "Keeping your
+room open" notification from the moment the app connects until the room
+closes. The send screen keeps the screen on (`expo-keep-awake`).
 
 **Problem.** Vivo (and many Android phones) freeze an app a few seconds after
 it leaves the screen. Opening the file picker, or the screen locking, freezes
@@ -146,6 +154,15 @@ opens from the share sheet.
 
 ## 6. Location proof on the phone
 
+**Status: app side done, not yet tested on a phone.** The circuit moved to
+`server/geofence`; `server/cmd/prover-wasm` compiles it to WebAssembly; the app
+reads GPS (`src/lib/location.ts`, refuses fake GPS and readings rougher than
+100 m), proves in a hidden web view (`src/components/prover-host.tsx`) and
+answers the challenge. Checked in Chromium: 3.5 s to start, 0.7 s per proof,
+and the server accepts it. Left: the website sends `payload.area`, then the
+server switches to `ZK_MODE=enforce`. Try it now with
+`node scripts/demo-area-room.js <lat> <lon>`.
+
 **Problem.** The phone reads no GPS and sends a fixed placeholder proof. The
 server runs in `ZK_MODE=dev` and lets anyone in.
 
@@ -184,6 +201,11 @@ the website. The website must put the secret after `#` in the QR link.
 ---
 
 ## 8. Relay for strict networks
+
+**Status: ready, needs credentials.** Set `TURN_URLS`, `TURN_USERNAME` and
+`TURN_CREDENTIAL` on Render (a free Metered account works). The server sends
+them in `room_created` / `room_joined` and the app uses them. The website must
+use them too.
 
 **Problem.** No TURN relay, so devices on separate strict networks often can't
 connect. Render does not allow the UDP ports a relay needs.
@@ -232,8 +254,9 @@ Replace the Expo default images in `assets/images/`. 30 min.
 
 ## 12. Tests
 
-**Status: partly done.** The server tests are back in `server/main_test.go`, plus
-tests for the error codes. App tests are still to do.
+**Status: done.** Server: `server/main_test.go` (incl. the WebAssembly prover).
+App: Jest, `npm test` (75 tests: QR parsing, chunking, receiving, picking,
+error mapping, speed, location, challenge).
 
 - Restore the 40 server tests from git (commit `9f1d82c`, `server/main_test.go`) and trim them to the current server: 30 min.
 - App unit tests for QR parsing, file chunking and error mapping: 3–4 h.

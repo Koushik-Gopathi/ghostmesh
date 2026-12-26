@@ -209,6 +209,16 @@ function subscribe(listener: () => void) {
   };
 }
 
+/** Run a function whenever the connection status changes. Returns an unsubscribe function. */
+export function onSignalingChange(listener: () => void) {
+  return subscribe(listener);
+}
+
+/** The connection status right now, outside React. */
+export function getSignalingStatus(): SignalingStatus {
+  return state.status;
+}
+
 function getState() {
   return state;
 }

@@ -1,6 +1,9 @@
 # GhostMesh server
 
-One Go program, one file (`main.go`). It does three jobs:
+One Go program (`main.go`). It does three jobs. The location circuit lives in
+its own package, `geofence/`, because the phone's prover uses it too:
+`cmd/prover-wasm` compiles it to WebAssembly (`npm run build:prover` in the app
+folder builds it into the app).
 
 | Job | What it means |
 |---|---|

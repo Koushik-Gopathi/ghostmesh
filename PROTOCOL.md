@@ -139,6 +139,8 @@ live in the server.
 
 The old placeholder still works: send `join_room` with
 `payload: { "proof": { ... }, "publicSignals": ["1"] }` and the server lets
-you in without checking anything. **This is not secure.** It exists because the
-phone cannot make real proofs yet. In dev mode a room with an area also accepts
-the real flow above, if the app sends `join_room` with no payload.
+you in without checking anything, even for a room with an area. **This is not
+secure.** The app no longer sends it: it always sends `join_room` with no
+payload and answers the challenge with a real proof, made on the phone by the
+WebAssembly prover (`server/cmd/prover-wasm`). The placeholder is only kept for
+old clients; switch the server to `enforce` once the website sends areas.

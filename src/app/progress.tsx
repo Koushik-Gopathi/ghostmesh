@@ -1,3 +1,4 @@
+import { useKeepAwake } from "expo-keep-awake";
 import { Redirect, router } from "expo-router";
 import { useEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -22,6 +23,7 @@ const TITLES = {
 } as const;
 
 export default function ProgressScreen() {
+  useKeepAwake(); // the screen stays on while files send
   const session = useSession();
   const files = useOutbox();
   const send = useSendState();
