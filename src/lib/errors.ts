@@ -9,7 +9,12 @@ export type ErrorCode =
   | "camera_blocked"
   | "transfer_failed"
   | "dev_build_required"
-  | "proof_required";
+  | "proof_required"
+  | "location_denied"
+  | "location_blocked"
+  | "location_mocked"
+  | "location_inaccurate"
+  | "location_unavailable";
 
 type ErrorInfo = {
   icon: string;
@@ -56,6 +61,35 @@ export const errorInfo: Record<ErrorCode, ErrorInfo> = {
     icon: "🔐",
     title: "Real location proof needed",
     message: "This server only accepts real location proofs, and this version of the app can't make them yet.",
+  },
+  location_denied: {
+    icon: "📍",
+    title: "Location needed",
+    message: "This room only opens inside a set area. GhostMesh checks your location on the phone and sends only a proof, never where you are.",
+    retryLabel: "Try again",
+  },
+  location_blocked: {
+    icon: "📍",
+    title: "Location is blocked",
+    message: "Turn on location for GhostMesh in your phone's Settings, then scan again. Your position never leaves the phone.",
+  },
+  location_mocked: {
+    icon: "🛰️",
+    title: "Fake GPS detected",
+    message: "Your phone says this position comes from a mock-location app. Turn it off and try again.",
+    retryLabel: "Try again",
+  },
+  location_inaccurate: {
+    icon: "📡",
+    title: "Location too rough",
+    message: "GPS can't place you precisely enough. Move near a window or outside and try again.",
+    retryLabel: "Try again",
+  },
+  location_unavailable: {
+    icon: "📡",
+    title: "Can't get your location",
+    message: "Turn on Location in your phone's quick settings and try again.",
+    retryLabel: "Try again",
   },
   transfer_failed: {
     icon: "⚠️",

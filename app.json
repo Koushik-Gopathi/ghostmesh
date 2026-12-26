@@ -44,6 +44,12 @@
             "usesCleartextTraffic": true
           }
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "GhostMesh checks you are inside the room's area. Your location stays on the phone: only a proof is sent."
+        }
       ]
     ],
     "experiments": {
