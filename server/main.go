@@ -107,7 +107,19 @@ type Config struct {
 	TrustProxy     bool     // TRUST_PROXY: read the visitor's IP from X-Forwarded-For
 	ZKMode         string   // ZK_MODE: "dev" or "enforce"
 	ZKVerifyingKey string   // ZK_VKEY_PATH: the circuit's verifying key file
-	Limits         Limits
+	// TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL: a relay (TURN) service for
+	// devices whose networks block a direct link. Sent to both devices when
+	// they enter a room. Empty = no relay.
+	IceServers []ICEServer
+	Limits     Limits
+}
+
+// ICEServer is one STUN or TURN server, in the shape WebRTC expects in
+// new RTCPeerConnection({ iceServers }).
+type ICEServer struct {
+	URLs       []string `json:"urls"`
+	Username   string   `json:"username,omitempty"`
+	Credential string   `json:"credential,omitempty"`
 }
 
 // Limits protect the server from abuse and from accidents.
@@ -156,6 +168,19 @@ func LoadConfig() (Config, error) {
 	if cfg.ZKMode != zkModeDev && cfg.ZKMode != zkModeEnforce {
 		return Config{}, fmt.Errorf("ZK_MODE must be %q or %q, got %q", zkModeDev, zkModeEnforce, cfg.ZKMode)
 	}
+	var turnURLs []string
+	for _, u := range strings.Split(os.Getenv("TURN_URLS"), ",") {
+		if u = strings.TrimSpace(u); u != "" {
+			turnURLs = append(turnURLs, u)
+		}
+	}
+	if len(turnURLs) > 0 {
+		relay := ICEServer{URLs: turnURLs, Username: envString("TURN_USERNAME", ""), Credential: envString("TURN_CREDENTIAL", "")}
+		if relay.Username == "" || relay.Credential == "" {
+			return Config{}, errors.New("TURN_URLS needs TURN_USERNAME and TURN_CREDENTIAL too")
+		}
+		cfg.IceServers = []ICEServer{relay}
+	}
 	return cfg, nil
 }
 
@@ -182,7 +207,7 @@ type App struct {
 func NewApp(cfg Config) (*App, error) {
 	app := &App{
 		cfg:        cfg,
-		hub:        NewRoomHub(cfg.Limits.MaxRooms),
+		hub:        NewRoomHub(cfg.Limits.MaxRooms, cfg.IceServers),
 		connRate:   newPerMinuteLimiter(cfg.Limits.ConnsPerMinute),
 		createRate: newPerMinuteLimiter(cfg.Limits.CreatesPerMinute),
 		joinRate:   newPerMinuteLimiter(cfg.Limits.JoinsPerMinute),
@@ -356,6 +381,16 @@ type Envelope struct {
 	Payload  json.RawMessage `json:"payload,omitempty"`
 }
 
+// readyPayload is sent with room_created and room_joined: the room is ready,
+// and here is the relay to use if the direct link fails.
+func readyPayload(iceServers []ICEServer) map[string]any {
+	payload := map[string]any{"status": "ready"}
+	if len(iceServers) > 0 {
+		payload["iceServers"] = iceServers
+	}
+	return payload
+}
+
 // envelope builds a server-to-client message.
 func envelope(msgType, roomID string, payload any) []byte {
 	env := Envelope{Type: msgType, RoomID: roomID, SenderID: "server"}
@@ -382,10 +417,12 @@ type RoomHub struct {
 	Rooms    map[string]*RoomSession
 	clients  map[*Client]struct{}
 	maxRooms int
+	// iceServers is the relay sent to a device when it is admitted to a room.
+	iceServers []ICEServer
 }
 
-func NewRoomHub(maxRooms int) *RoomHub {
-	return &RoomHub{Rooms: make(map[string]*RoomSession), clients: make(map[*Client]struct{}), maxRooms: maxRooms}
+func NewRoomHub(maxRooms int, iceServers []ICEServer) *RoomHub {
+	return &RoomHub{Rooms: make(map[string]*RoomSession), clients: make(map[*Client]struct{}), maxRooms: maxRooms, iceServers: iceServers}
 }
 
 func (h *RoomHub) register(c *Client) {
@@ -454,7 +491,7 @@ func (h *RoomHub) AdmitPeer(roomID string, peer *Client) error {
 	log.Printf("[HUB] Peer %s admitted into room %s", peer.ID, roomID)
 
 	// Tell both sides. The joiner needs a clear "you are in".
-	peer.Send(envelope("room_joined", roomID, map[string]string{"status": "ready"}))
+	peer.Send(envelope("room_joined", roomID, readyPayload(h.iceServers)))
 	session.Host.Send(envelope("peer_joined", roomID, nil))
 	return nil
 }
@@ -682,7 +719,7 @@ func (c *Client) handleCreate(env Envelope) {
 		c.sendClientError(env.RoomID, err)
 		return
 	}
-	c.Send(envelope("room_created", env.RoomID, map[string]string{"status": "ready"}))
+	c.Send(envelope("room_created", env.RoomID, readyPayload(c.app.cfg.IceServers)))
 }
 
 // handleJoin starts a join. Depending on the room and the server's mode it

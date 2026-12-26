@@ -53,3 +53,12 @@ export function mapServerError(payload: ServerErrorPayload | undefined): ErrorCo
   if (text.includes("geofence") || text.includes("zk")) return "not_in_area";
   return "no_connection";
 }
+
+/** One STUN or TURN server, in the shape WebRTC expects. */
+export type IceServer = { urls: string[] | string; username?: string; credential?: string };
+
+// The public STUN servers always stay: they find each device's public address.
+// The server's relay (TURN) is added on top, for networks that block a direct link.
+export function iceServersToUse(fromServer: IceServer[] | null, publicStun: IceServer[]): IceServer[] {
+  return [...publicStun, ...(fromServer ?? [])];
+}

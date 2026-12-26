@@ -1064,3 +1064,65 @@ func TestRateLimitErrorCode(t *testing.T) {
 	}
 	t.Fatal("never got a rate_limited code")
 }
+
+// ---- relay settings --------------------------------------------------------------
+
+func TestRoomMessagesCarryRelaySettings(t *testing.T) {
+	cfg := testConfig()
+	cfg.IceServers = []ICEServer{{URLs: []string{"turn:relay.example.com:3478"}, Username: "user", Credential: "pass"}}
+	_, url := startApp(t, cfg)
+
+	readServers := func(env Envelope) []ICEServer {
+		t.Helper()
+		var payload struct {
+			IceServers []ICEServer `json:"iceServers"`
+		}
+		if err := json.Unmarshal(env.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload.IceServers
+	}
+
+	host := dial(t, url)
+	host.send("create_room", "room1", nil)
+	if got := readServers(host.expect("room_created")); len(got) != 1 || got[0].Credential != "pass" {
+		t.Fatalf("laptop got relay settings %+v", got)
+	}
+	phone := dial(t, url)
+	phone.send("join_room", "room1", legacyInside)
+	if got := readServers(phone.expect("room_joined")); len(got) != 1 || got[0].URLs[0] != "turn:relay.example.com:3478" {
+		t.Fatalf("phone got relay settings %+v", got)
+	}
+}
+
+func TestNoRelaySettingsWhenNoneConfigured(t *testing.T) {
+	_, url := startApp(t, testConfig())
+	host := dial(t, url)
+	host.send("create_room", "room1", nil)
+	if payload := string(host.expect("room_created").Payload); strings.Contains(payload, "iceServers") {
+		t.Fatalf("relay settings sent without any configured: %s", payload)
+	}
+}
+
+func TestRelaySettingsFromEnvironment(t *testing.T) {
+	t.Setenv("TURN_URLS", "turn:relay.example.com:3478, turns:relay.example.com:443?transport=tcp")
+	t.Setenv("TURN_USERNAME", "user")
+	t.Setenv("TURN_CREDENTIAL", "pass")
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ICEServer{{
+		URLs:       []string{"turn:relay.example.com:3478", "turns:relay.example.com:443?transport=tcp"},
+		Username:   "user",
+		Credential: "pass",
+	}}
+	if fmt.Sprint(cfg.IceServers) != fmt.Sprint(want) {
+		t.Fatalf("got %+v", cfg.IceServers)
+	}
+
+	t.Setenv("TURN_CREDENTIAL", "")
+	if _, err := LoadConfig(); err == nil {
+		t.Fatal("TURN_URLS without a credential was accepted")
+	}
+}

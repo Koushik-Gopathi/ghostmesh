@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ErrorCode } from "./errors";
-import type { Envelope } from "./protocol";
-import { getIceServers, onSignal, sendSignal, type IceServer } from "./signaling";
+import { iceServersToUse, type Envelope, type IceServer } from "./protocol";
+import { getIceServers, onSignal, sendSignal } from "./signaling";
 
 // The direct phone ↔ laptop link (WebRTC).
 //
@@ -62,10 +62,9 @@ type WebRTC = {
   RTCIceCandidate: new (candidate: Candidate) => unknown;
 };
 
-// Used only when the Go server sends no list of its own (its relay is off).
-// STUN tells each device its public address, but cannot relay, so very strict
-// networks (some college or office WiFi) will block the link without TURN.
-const FALLBACK_ICE_SERVERS: IceServer[] = [
+// Public STUN servers find each device's public address. They can't relay, so
+// on strict networks the server's relay (TURN), when it sends one, is added too.
+const PUBLIC_STUN: IceServer[] = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
 ];
@@ -192,7 +191,7 @@ function attachChannel(next: DataChannel) {
 function createConnection(lib: WebRTC) {
   // Prefer the server's own STUN + TURN relay. The TURN entry carries a
   // temporary password, and lets the link work even on strict networks.
-  const connection = new lib.RTCPeerConnection({ iceServers: getIceServers() ?? FALLBACK_ICE_SERVERS });
+  const connection = new lib.RTCPeerConnection({ iceServers: iceServersToUse(getIceServers(), PUBLIC_STUN) });
   pc = connection;
   remoteDescriptionSet = false;
   pendingCandidates = [];

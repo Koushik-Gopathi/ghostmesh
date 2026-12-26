@@ -1,4 +1,4 @@
-import { mapServerError } from "./protocol";
+import { iceServersToUse, mapServerError } from "./protocol";
 
 describe("mapServerError", () => {
   it.each([
@@ -33,5 +33,19 @@ describe("mapServerError", () => {
 
   it("handles a missing payload", () => {
     expect(mapServerError(undefined)).toBe("no_connection");
+  });
+});
+
+describe("iceServersToUse", () => {
+  const stun = [{ urls: "stun:stun.l.google.com:19302" }];
+  const relay = { urls: ["turn:relay.example.com:3478"], username: "u", credential: "p" };
+
+  it("uses the public STUN servers when the server sends no relay", () => {
+    expect(iceServersToUse(null, stun)).toEqual(stun);
+    expect(iceServersToUse([], stun)).toEqual(stun);
+  });
+
+  it("keeps the STUN servers and adds the server's relay", () => {
+    expect(iceServersToUse([relay], stun)).toEqual([...stun, relay]);
   });
 });

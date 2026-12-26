@@ -2,7 +2,9 @@ import { useSyncExternalStore } from "react";
 
 import { SIGNALING_URL } from "./config";
 import type { ErrorCode } from "./errors";
-import { devLocationProof, mapServerError, type Envelope, type ServerErrorPayload } from "./protocol";
+import { devLocationProof, mapServerError, type Envelope, type IceServer, type ServerErrorPayload } from "./protocol";
+
+export type { IceServer };
 
 // The one WebSocket to the Go server. It lives here, outside any screen,
 // because screens come and go while the connection must stay open.
@@ -16,8 +18,6 @@ type State = {
 
 type SignalHandler = (message: Envelope) => void;
 
-/** One STUN or TURN server, in the shape WebRTC expects. */
-export type IceServer = { urls: string[] | string; username?: string; credential?: string };
 
 // The server replies `room_joined` when it lets us in. Older copies of the
 // server stay silent on success and only answer when something is wrong, so

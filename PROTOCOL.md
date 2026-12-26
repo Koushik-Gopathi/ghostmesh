@@ -14,17 +14,19 @@ Every message is one JSON object:
 | Step | Who sends | `type` | `payload` |
 |---|---|---|---|
 | Create the room | Website | `create_room` | `{ "area": { ... } }`, or none for a room with no location gate |
-| Server confirms | Server | `room_created` | `{ "status": "ready" }` |
+| Server confirms | Server | `room_created` | `{ "status": "ready", "iceServers": [ … ] }` (`iceServers` only when a relay is configured) |
 | Join the room | App | `join_room` | see section 4 |
-| Server lets the app in | Server | `room_joined` | `{ "status": "ready" }` |
+| Server lets the app in | Server | `room_joined` | `{ "status": "ready", "iceServers": [ … ] }` (same) |
 | Server tells the website | Server | `peer_joined` | none |
 | WebRTC offer | Website | `offer` | `{ "type": "offer", "sdp": "..." }` |
 | WebRTC answer | App | `answer` | `{ "type": "answer", "sdp": "..." }` |
 | ICE candidates | Both | `ice_candidate` | `{ "candidate": "...", "sdpMid": "0", "sdpMLineIndex": 0 }` |
 
-**STUN server.** The server runs no relay, so both sides use a public STUN
-server: `new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] })`.
-Devices on the same WiFi or hotspot connect. Strict, separate networks may not.
+**STUN and relay.** Always use a public STUN server, such as
+`stun:stun.l.google.com:19302`. When `room_created` or `room_joined` carries
+`iceServers`, add them too: `new RTCPeerConnection({ iceServers: [stun, ...payload.iceServers] })`.
+That entry is a relay (TURN) with a username and password. Without it,
+devices on strict, separate networks may not connect.
 
 Notes:
 

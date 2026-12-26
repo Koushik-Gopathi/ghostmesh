@@ -32,8 +32,9 @@ Limits of the free plan:
 
 - **It sleeps after 15 minutes without visitors.** The next connection takes
   about a minute to wake it. Open `/healthz` just before a demo.
-- **There is no relay.** Two devices on the same WiFi or hotspot connect fine.
-  Devices on strict, separate networks may fail to reach each other.
+- **No relay of its own.** Render blocks the ports a relay needs. Set
+  `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` to a relay service (for
+  example a free Metered account) so devices on strict networks can connect.
 
 ## Location proofs
 
@@ -68,3 +69,5 @@ All are environment variables, and all are optional.
 | `ZK_VKEY_PATH` | `zk/geofence.vk` | The verifying key file |
 | `TRUST_PROXY` | `false` | Set `true` behind a proxy such as Render, so rate limits see each visitor's real address |
 | `ALLOWED_ORIGINS` | any | Comma-separated websites allowed to connect. Phone apps are always allowed |
+| `TURN_URLS` | none | Comma-separated relay (TURN) addresses, sent to both devices in each room |
+| `TURN_USERNAME`, `TURN_CREDENTIAL` | none | The relay's login. Required when `TURN_URLS` is set |
