@@ -41,3 +41,6 @@ example
 # generated native folders
 /ios
 /android
+
+# Built by npm run build:prover (WebAssembly prover + proving key)
+assets/prover/

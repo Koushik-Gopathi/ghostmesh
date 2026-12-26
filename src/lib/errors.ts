@@ -14,7 +14,8 @@ export type ErrorCode =
   | "location_blocked"
   | "location_mocked"
   | "location_inaccurate"
-  | "location_unavailable";
+  | "location_unavailable"
+  | "prover_failed";
 
 type ErrorInfo = {
   icon: string;
@@ -89,6 +90,12 @@ export const errorInfo: Record<ErrorCode, ErrorInfo> = {
     icon: "📡",
     title: "Can't get your location",
     message: "Turn on Location in your phone's quick settings and try again.",
+    retryLabel: "Try again",
+  },
+  prover_failed: {
+    icon: "🧮",
+    title: "Couldn't check your location",
+    message: "The location proof didn't start on this phone. Close GhostMesh fully, open it again and scan once more.",
     retryLabel: "Try again",
   },
   transfer_failed: {

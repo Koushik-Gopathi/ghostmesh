@@ -12,25 +12,6 @@ export type Envelope = {
 /** The payload of a server "error" message. `code` is missing on older servers. */
 export type ServerErrorPayload = { code?: string; message?: string };
 
-// A placeholder location proof.
-// TODO(level 3): replace with a real Groth16 proof made on this phone.
-// The server currently only checks that publicSignals[0] === "1", so this
-// is a stand-in for the shape, not real security.
-export function devLocationProof() {
-  return {
-    proof: {
-      pi_a: ["0", "0", "1"],
-      pi_b: [
-        ["0", "0"],
-        ["0", "0"],
-        ["1", "0"],
-      ],
-      pi_c: ["0", "0", "1"],
-    },
-    publicSignals: ["1"],
-  };
-}
-
 // The server's error code, mapped to the screen the app shows.
 const SERVER_CODES: Record<string, ErrorCode> = {
   room_not_found: "qr_expired",

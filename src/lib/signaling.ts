@@ -2,14 +2,17 @@ import { useSyncExternalStore } from "react";
 
 import { SIGNALING_URL } from "./config";
 import type { ErrorCode } from "./errors";
-import { devLocationProof, mapServerError, type Envelope, type IceServer, type ServerErrorPayload } from "./protocol";
+import { answerChallenge, type Challenge } from "./challenge";
+import { readLocation } from "./location";
+import { mapServerError, type Envelope, type IceServer, type ServerErrorPayload } from "./protocol";
+import { proveInWebView } from "./prover";
 
 export type { IceServer };
 
 // The one WebSocket to the Go server. It lives here, outside any screen,
 // because screens come and go while the connection must stay open.
 
-export type SignalingStatus = "idle" | "connecting" | "joining" | "joined" | "failed";
+export type SignalingStatus = "idle" | "connecting" | "joining" | "proving" | "joined" | "failed";
 
 type State = {
   status: SignalingStatus;
@@ -79,11 +82,20 @@ function handleMessage(raw: string) {
     return;
   }
 
-  // The server wants a real zero-knowledge location proof. The phone cannot
-  // make one yet (that needs a native prover), so say so plainly.
-  // TODO(level 3): read GPS, make the proof, reply with a "proof" message.
+  // The room only opens inside an area: read GPS, make a zero-knowledge proof
+  // on this phone, and send only the proof. The position never leaves the phone.
   if (message.type === "challenge") {
-    fail("proof_required", "The server asked for a real location proof");
+    clearTimer(); // proving takes a few seconds; this is not "silently joined"
+    setState({ status: "proving", error: null });
+    const ws = socket;
+    answerChallenge((message.payload ?? {}) as Challenge, { readLocation, prove: proveInWebView }).then((answer) => {
+      if (socket !== ws || state.status !== "proving") return; // left or failed meanwhile
+      if (!answer.ok) {
+        fail(answer.error, `Location proof not made (${answer.error})`);
+        return;
+      }
+      send({ type: "proof", roomId: roomId ?? "", senderId: myId, payload: { proof: answer.proof } });
+    });
     return;
   }
 
@@ -92,7 +104,7 @@ function handleMessage(raw: string) {
     const payload = message.payload as { iceServers?: IceServer[] } | undefined;
     if (Array.isArray(payload?.iceServers) && payload.iceServers.length > 0) iceServers = payload.iceServers;
     clearTimer();
-    if (state.status === "joining") setState({ status: "joined", error: null });
+    if (state.status === "joining" || state.status === "proving") setState({ status: "joined", error: null });
     return;
   }
 
@@ -126,7 +138,8 @@ export function joinRoom(room: string) {
     if (socket !== ws) return;
     clearTimer();
     setState({ status: "joining", error: null });
-    send({ type: "join_room", roomId: room, senderId: myId, payload: devLocationProof() });
+    // No proof up front: a room with an area answers with a challenge.
+    send({ type: "join_room", roomId: room, senderId: myId });
 
     timer = setTimeout(() => {
       if (socket === ws && state.status === "joining") setState({ status: "joined", error: null });
@@ -140,7 +153,7 @@ export function joinRoom(room: string) {
 
   ws.onerror = () => {
     if (socket !== ws) return;
-    if (state.status === "connecting" || state.status === "joining") fail("no_connection", "Could not reach the server");
+    if (state.status === "connecting" || state.status === "joining" || state.status === "proving") fail("no_connection", "Could not reach the server");
   };
 
   ws.onclose = () => {
