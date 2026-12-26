@@ -716,7 +716,7 @@ func (c *Client) handleCreate(env Envelope) {
 		c.sendClientError(env.RoomID, err)
 		return
 	}
-	c.Send(envelope("room_created", env.RoomID, readyPayload(c.app.cfg.IceServers)))
+	c.Send(envelope("room_created", env.RoomID, readyPayload(c.app.hub.iceServers)))
 }
 
 // handleJoin starts a join. Depending on the room and the server's mode it

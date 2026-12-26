@@ -1,7 +1,7 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+import { requireOptionalNativeModule } from "expo";
 
 // The Android foreground service in ./android. Missing (null) in tests, in
 // Expo Go and on iPhone, where these calls do nothing.
-type KeepAliveNative = { start(title: string, text: string): void; stop(): void };
+type KeepAliveModule = { start(title: string, text: string): void; stop(): void };
 
-export const KeepAliveNative = requireOptionalNativeModule<KeepAliveNative>("GhostmeshKeepAlive");
+export const KeepAliveNative = requireOptionalNativeModule<KeepAliveModule>("GhostmeshKeepAlive");

@@ -7,7 +7,7 @@ const challenge = {
   expiresIn: 60,
 };
 
-function deps(reading: LocationReading, proverResult: { proof?: string; error?: string }) {
+function deps(reading: LocationReading, proverResult: { proof?: string; error?: string; code?: string }) {
   const calls: unknown[] = [];
   const d: ChallengeDeps = {
     readLocation: async () => reading,
@@ -36,10 +36,27 @@ describe("answerChallenge", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("reports 'outside the area' when no proof can be made", async () => {
-    const { d } = deps(here, { error: "could not prove this location is inside the area" });
+  it("reports 'outside the area' when the prover says the point is outside", async () => {
+    const { d } = deps(here, { error: "could not prove this location is inside the area", code: "outside_area" });
 
     expect(await answerChallenge(challenge, d)).toEqual({ ok: false, error: "not_in_area" });
+  });
+
+  it("reports any other prover error as the prover's problem, not 'outside'", async () => {
+    const { d } = deps(here, { error: "call ghostmeshLoadKey first" });
+
+    expect(await answerChallenge(challenge, d)).toEqual({ ok: false, error: "prover_failed" });
+  });
+
+  it("reports a location reader that throws as 'can't get your location'", async () => {
+    const d: ChallengeDeps = {
+      readLocation: async () => {
+        throw new Error("permission request failed");
+      },
+      prove: async () => ({ proof: "x" }),
+    };
+
+    expect(await answerChallenge(challenge, d)).toEqual({ ok: false, error: "location_unavailable" });
   });
 
   it("reports a broken challenge instead of guessing", async () => {

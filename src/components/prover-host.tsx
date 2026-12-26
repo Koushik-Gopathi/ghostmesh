@@ -73,14 +73,22 @@ async function localUri(module: number): Promise<string> {
 
 export function ProverHost() {
   const view = useRef<WebView>(null);
+  // A "start" sent before the page has loaded would be lost, so hold it.
+  const loaded = useRef(false);
+  const startWhenLoaded = useRef(false);
+
+  const sendStart = () => {
+    Promise.all([localUri(PROVER_WASM), localUri(PROVING_KEY)])
+      .then(([wasmUri, keyUri]) => view.current?.postMessage(JSON.stringify({ type: "start", wasmUri, keyUri })))
+      .catch((error: Error) => onProverMessage(JSON.stringify({ type: "failed", error: error.message })));
+  };
 
   useEffect(() => {
     attachProverHost({
       post: (message) => view.current?.postMessage(message),
       start: () => {
-        Promise.all([localUri(PROVER_WASM), localUri(PROVING_KEY)])
-          .then(([wasmUri, keyUri]) => view.current?.postMessage(JSON.stringify({ type: "start", wasmUri, keyUri })))
-          .catch((error: Error) => onProverMessage(JSON.stringify({ type: "failed", error: error.message })));
+        if (loaded.current) sendStart();
+        else startWhenLoaded.current = true;
       },
     });
     return detachProverHost;
@@ -98,6 +106,13 @@ export function ProverHost() {
         allowFileAccessFromFileURLs
         allowUniversalAccessFromFileURLs
         onMessage={(event: WebViewMessageEvent) => onProverMessage(event.nativeEvent.data)}
+        onLoadEnd={() => {
+          loaded.current = true;
+          if (startWhenLoaded.current) {
+            startWhenLoaded.current = false;
+            sendStart();
+          }
+        }}
       />
     </View>
   );

@@ -19,7 +19,6 @@ const PROVE_TIMEOUT_MS = 45_000;
 let host: Host | null = null;
 let started = false;
 let ready = false;
-let startError: string | null = null;
 let readyWaiters: { resolve: () => void; reject: (error: Error) => void }[] = [];
 const pending = new Map<number, Pending>();
 let nextId = 1;
@@ -40,7 +39,6 @@ export function detachProverHost() {
   host = null;
   started = false;
   ready = false;
-  startError = null;
   settleWaiters(new Error("prover closed"));
   for (const [id, entry] of pending) {
     clearTimeout(entry.timer);
@@ -61,9 +59,8 @@ export function onProverMessage(raw: string) {
     ready = true;
     settleWaiters(null);
   } else if (message.type === "failed") {
-    startError = message.error ?? "prover failed to start";
     started = false;
-    settleWaiters(new Error(startError));
+    settleWaiters(new Error(message.error ?? "prover failed to start"));
   } else if (message.type === "result" && typeof message.id === "number") {
     const entry = pending.get(message.id);
     if (!entry) return;
@@ -77,20 +74,25 @@ function whenReady(): Promise<void> {
   if (ready) return Promise.resolve();
   if (!host) return Promise.reject(new Error("prover host is not mounted"));
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("prover took too long to start")), START_TIMEOUT_MS);
-    readyWaiters.push({
+    const waiter = {
       resolve: () => {
         clearTimeout(timer);
         resolve();
       },
-      reject: (error) => {
+      reject: (error: Error) => {
         clearTimeout(timer);
         reject(error);
       },
-    });
+    };
+    // A start that never answers is given up on, so the next proof starts again.
+    const timer = setTimeout(() => {
+      readyWaiters = readyWaiters.filter((w) => w !== waiter);
+      if (!ready) started = false;
+      reject(new Error("prover took too long to start"));
+    }, START_TIMEOUT_MS);
+    readyWaiters.push(waiter);
     if (!started) {
       started = true;
-      startError = null;
       host!.start();
     }
   });

@@ -13,7 +13,8 @@
 //	ghostmeshProve(input: string): string
 //	    input is JSON: {"lat":17.38,"lon":78.48,"area":{"minLat":..,"maxLat":..,
 //	    "minLon":..,"maxLon":..},"nonce":"<the server's challenge>"}.
-//	    Returns JSON: {"proof":"<base64>"} or {"error":"<why>"}.
+//	    Returns JSON: {"proof":"<base64>"} or {"error":"<why>"}. When the point
+//	    is outside the area the error also has "code":"outside_area".
 //
 // The latitude and longitude go in, but only the proof comes out: it reveals
 // nothing about where the device is.
@@ -33,6 +34,8 @@ import (
 
 	"ghostmesh/server/geofence"
 )
+
+var errOutside = errors.New("could not prove this location is inside the area")
 
 var (
 	provingKey groth16.ProvingKey
@@ -86,7 +89,7 @@ func prove(input string) (string, error) {
 	proof, err := geofence.Prove(circuit, provingKey, *in.Lat, *in.Lon, *in.Area, nonce)
 	if err != nil {
 		// No valid proof exists for a point outside the area.
-		return "", errors.New("could not prove this location is inside the area")
+		return "", errOutside
 	}
 	return base64.StdEncoding.EncodeToString(proof), nil
 }
@@ -97,6 +100,9 @@ func proveJS(_ js.Value, args []js.Value) any {
 		result["error"] = "expected one JSON string"
 	} else if proof, err := prove(args[0].String()); err != nil {
 		result["error"] = err.Error()
+		if errors.Is(err, errOutside) {
+			result["code"] = "outside_area"
+		}
 	} else {
 		result["proof"] = proof
 	}

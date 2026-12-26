@@ -95,6 +95,8 @@ function handleMessage(raw: string) {
         return;
       }
       send({ type: "proof", roomId: roomId ?? "", senderId: myId, payload: { proof: answer.proof } });
+    }).catch(() => {
+      if (socket === ws && state.status === "proving") fail("prover_failed", "The location proof failed unexpectedly");
     });
     return;
   }

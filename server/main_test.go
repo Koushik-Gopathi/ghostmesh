@@ -1179,7 +1179,7 @@ func TestWasmProverMakesProofsTheServerAccepts(t *testing.T) {
 	}
 
 	outside := prove(map[string]any{"lat": outsideLat, "lon": outsideLon, "area": campus, "nonce": nonce.String()})
-	if outside["proof"] != "" || outside["error"] == "" {
+	if outside["proof"] != "" || outside["code"] != "outside_area" {
 		t.Fatalf("a point outside the area produced a proof: %v", outside)
 	}
 }

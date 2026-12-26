@@ -7,7 +7,9 @@ export type Area = { minLat: number; maxLat: number; minLon: number; maxLon: num
 export type Challenge = { nonce?: string; area?: Area; expiresIn?: number };
 
 export type ProverInput = { lat: number; lon: number; area: Area; nonce: string };
-export type ProverResult = { proof?: string; error?: string };
+// code "outside_area": the point is outside, so no proof exists. Any other
+// error means the prover itself went wrong.
+export type ProverResult = { proof?: string; error?: string; code?: string };
 
 export type ChallengeDeps = {
   readLocation: () => Promise<LocationReading>;
@@ -22,7 +24,12 @@ export async function answerChallenge(challenge: Challenge, deps: ChallengeDeps)
   const { nonce, area } = challenge;
   if (!nonce || !area) return { ok: false, error: "no_connection" };
 
-  const reading = await deps.readLocation();
+  let reading: LocationReading;
+  try {
+    reading = await deps.readLocation();
+  } catch {
+    return { ok: false, error: "location_unavailable" };
+  }
   if (!reading.ok) return { ok: false, error: reading.reason };
 
   let result: ProverResult;
@@ -31,6 +38,6 @@ export async function answerChallenge(challenge: Challenge, deps: ChallengeDeps)
   } catch {
     return { ok: false, error: "prover_failed" };
   }
-  if (!result.proof) return { ok: false, error: "not_in_area" };
+  if (!result.proof) return { ok: false, error: result.code === "outside_area" ? "not_in_area" : "prover_failed" };
   return { ok: true, proof: result.proof };
 }

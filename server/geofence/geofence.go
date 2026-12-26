@@ -114,7 +114,9 @@ func publicInputs(area Area, nonce *big.Int) Circuit {
 // NewNonce returns a fresh random challenge that fits in the curve's field.
 func NewNonce() *big.Int {
 	buf := make([]byte, 31) // 248 bits: always below the 254-bit field size
-	rand.Read(buf)
+	if _, err := rand.Read(buf); err != nil {
+		panic("no secure random numbers: " + err.Error())
+	}
 	return new(big.Int).SetBytes(buf)
 }
 
